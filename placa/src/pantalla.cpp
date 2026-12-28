@@ -6,6 +6,7 @@
 
 // Los pixeles se guardan con los bytes ya volteados, como los pide la pantalla: así se envían sin copiarlos.
 // La escena (filas 0-249) vive en memoria interna, que es rápida; los textos y botones, en PSRAM.
+constexpr int COL0 = 16;   // la V2 (CO5300) empieza en la columna 16; sin esto sale una franja verde a la derecha
 constexpr int CORTE = 250, CS = 12, TROZO = 32000;
 static uint16_t *arriba, *abajo, *puente;
 static uint16_t gris[16];
@@ -58,7 +59,7 @@ static void pixeles(const uint16_t *p, int bytes) {
   }
 }
 void envia(int y0, int y1) {
-  ventana(0x2A, 0, AN - 1); ventana(0x2B, y0, y1 - 1); orden(0x2C);
+  ventana(0x2A, COL0, COL0 + AN - 1); ventana(0x2B, y0, y1 - 1); orden(0x2C);
   digitalWrite(CS, LOW); primero = true;
   if (y0 < CORTE) {
     int f = min(y1, CORTE);
