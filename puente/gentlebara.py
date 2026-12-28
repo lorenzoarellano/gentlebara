@@ -7,7 +7,8 @@
 
 Uso:  uv run puente/gentlebara.py            (Ctrl+C para cerrar)
       --puerto /dev/cu.usbmodemXXXX          si hay más de una placa
-      --consola                              acepta órdenes de prueba: "foto a.png", "Z x y [x2] [ms]"
+      --calibrar                             vuelve a ajustar el toque
+      --consola                              acepta órdenes de prueba: "foto a.png", "Z x y [x2] [ms] [y2]"
 """
 import argparse, base64, json, os, queue, struct, subprocess, sys, threading, time, zlib
 from multiprocessing.connection import Client
@@ -21,6 +22,7 @@ BIN = os.environ.get("GENTLE_STREAM") or str(Path.home() / "Library/Application 
 CORRE = (Path(os.environ["XDG_RUNTIME_DIR"]) / "gentle-stream" if os.environ.get("XDG_RUNTIME_DIR")
          else Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "gentle-stream" / "run")
 BARRAS = 20
+HISTORIAL = AQUI.parent / "datos/canciones.json"   # estilos completos: volver a ponerlos no gasta tokens
 di = lambda *a: print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
@@ -78,6 +80,21 @@ class Oido:
     def mata(self): self.voz.put(None); self.p.kill()
 
 
+class Canciones:
+    """Lo que has pedido, de lo más nuevo a lo más viejo."""
+    def __init__(self):
+        try: self.l = json.loads(HISTORIAL.read_text())
+        except (OSError, ValueError): self.l = []
+
+    @staticmethod
+    def clave(e): return (e["name"], e.get("mood", ""))
+
+    def anota(self, e):
+        if not e.get("mood") or any(self.clave(x) == self.clave(e) for x in self.l): return False
+        self.l = [e, *self.l][:40]; HISTORIAL.parent.mkdir(exist_ok=True)
+        tmp = HISTORIAL.with_suffix(".tmp"); tmp.write_text(json.dumps(self.l, ensure_ascii=False, indent=1)); tmp.replace(HISTORIAL); return True
+
+
 def corta(s, n):
     return " ".join(str(s).split()).encode()[:n].decode(errors="ignore")
 
@@ -86,7 +103,7 @@ class Puente:
     def __init__(self, s):
         self.s, self.m, self.cola = s, Musica(), queue.Queue()
         self.oido = None; self.oyendo = self.enviar = self.pausada = False
-        self.vol = None; self.titulo = None; self.fin = queue.Queue(); self.fotos = {}; self.foto = None; self.vivo = True; self.ya = False
+        self.vol = None; self.titulo = None; self.fin = queue.Queue(); self.fotos = {}; self.foto = None; self.vivo = True; self.ya = False; self.can = Canciones(); self.estilo = None; self.listar = True
         threading.Thread(target=self._lee, daemon=True).start()
 
     def manda(self, l): self.s.write((l + "\n").encode())
@@ -115,8 +132,15 @@ class Puente:
             if ARGS.consola: di("placa:", o)
             return
         di("placa:", o)
-        if o.startswith("toque"): return
+        if o.startswith(("toque", "calibra")): return
         self.ya = True                                   # refresca la placa de inmediato
+        if o == "lista": self.listar = True; return
+        if o.startswith("pon "):
+            i = int(o[4:])
+            if i < len(self.can.l) and self.m.pide("set_style", style=self.can.l[i]) is not None:
+                self.m.pide("next"); self.m.pide("play")      # next la hace entrar de inmediato
+            else: self.manda("E No pude poner esa canción")
+            return
         if o in ("toggle", "next"):
             if self.m.pide(o) is None:
                 self.manda("T Un momento…\tabriendo gentle-stream"); r = ctl("start")
@@ -168,6 +192,15 @@ class Puente:
         Path(self.foto).write_bytes(b"\x89PNG\r\n\x1a\n" + t(b"IHDR", struct.pack(">IIBBBBB", 368, 448, 8, 2, 0, 0, 0)) + t(b"IDAT", zlib.compress(crudo)) + t(b"IEND", b""))
         di("foto", self.foto, len(self.fotos), "filas"); self.fotos, self.foto = {}, None
 
+    def nota(self, e):
+        """Recuerda el estilo que suena y le manda la lista a la placa cuando cambia."""
+        if self.can.anota(e): self.listar = True
+        if e != self.estilo: self.estilo = e; self.listar = True
+        if not self.listar: return
+        self.listar = False; self.manda("N")
+        for i, x in enumerate(self.can.l):
+            self.manda(f"L {i} {int(self.can.clave(x) == self.can.clave(e))} {corta(x['name'], 78)}\t{corta(x['genre'], 30)} · {round(x['bpm'])} bpm")
+
     def corre(self, consola):
         prox = tit = 0
         while True:
@@ -190,7 +223,7 @@ class Puente:
             self.ya = False
             e = self.m.pide("state", bands=BARRAS)
             if e:
-                est = e["now"]["style"]; toca = e["playing"]
+                est = e["now"]["style"]; self.nota(e["style"]); toca = e["playing"]
                 esp = "".join("%02x" % int(max(0, min(1, x)) * 255) for x in (e.get("spectrum") or [0] * BARRAS))
                 self.manda(f"S {int(toca)} {round(e['volume'] * 100)} {round(est['bpm'])} {esp}")
                 titulo = f"T {corta(est['name'], 120)}\t{corta(est['genre'], 60)} · {round(est['bpm'])} bpm"
@@ -204,7 +237,7 @@ def busca(fijo):
     return fijo or next((p.device for p in list_ports.comports() if p.vid == 0x303A), None)
 
 
-ap = argparse.ArgumentParser(description="Puente de Gentlebara"); ap.add_argument("--puerto"); ap.add_argument("--consola", action="store_true")
+ap = argparse.ArgumentParser(description="Puente de Gentlebara"); ap.add_argument("--puerto"); ap.add_argument("--consola", action="store_true"); ap.add_argument("--calibrar", action="store_true")
 ARGS = ap.parse_args()
 consola = None
 if ARGS.consola:
@@ -222,7 +255,7 @@ try:
             time.sleep(1); continue
         try:
             with serial.Serial(puerto, 115200, timeout=.1, write_timeout=2, exclusive=True) as s:
-                di("Gentlebara conectado en", puerto); avisado = False; p = Puente(s); s.write(b"?\n"); p.corre(consola)
+                di("Gentlebara conectado en", puerto); avisado = False; p = Puente(s); s.write(b"?\n" + (b"K\n" if ARGS.calibrar else b"")); ARGS.calibrar = False; p.corre(consola)
         except (OSError, serial.SerialException) as e:
             if not avisado: di("sin placa:", e); avisado = True
             time.sleep(1.5)

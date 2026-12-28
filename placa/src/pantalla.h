@@ -13,6 +13,8 @@ void envia(int y0, int y1);                       // manda esas filas a la panta
 const uint16_t *fila(int y);
 bool escenaInterna();
 void limpia(int y0, int y1);
+void borde(float giro, float brillo, bool completo);   // marco degradado que gira; sin completo, solo la escena
+void enviaBordeAbajo();                                // manda solo las orillas de la parte de abajo
 void rectangulo(int x, int y, int w, int h, float radio, uint16_t c, float alfa = 1);
 void barra(int x, int w, int base, int alto, uint16_t c);
 void capibara(int cuadro, int x, int y);
@@ -21,5 +23,6 @@ void boton(const Masc &m, int x, int y, bool oprimido);
 int anchoTexto(const Fuente &f, const char *s, int n = -1);
 void texto(const Fuente &f, const char *s, int x, int y, uint16_t c, int n = -1);
 void textoCentrado(const Fuente &f, const char *s, int y, uint16_t c, int maximo = 320);   // corta con …
+void textoCorto(const Fuente &f, const char *s, int x, int y, uint16_t c, int maximo);   // a la izquierda, con …
 void textoDosLineas(const Fuente &f, const char *s, int y, int salto, uint16_t c, int maximo = 320);
 uint16_t mezcla(uint16_t fondo, uint16_t c, int a);   // a: 0..32

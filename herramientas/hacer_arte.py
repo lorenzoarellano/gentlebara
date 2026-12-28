@@ -125,12 +125,12 @@ def boton(nombre, tam, fondo, tinta, dibujo, ic):
 
 
 T = 'fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"'
-boton("B_MIC", 84, FONDO_BTN, ACENTO, f'<g {T} stroke-width="2.2"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5v3"/></g>', 38)
-boton("B_SIG", 84, FONDO_BTN, CREMA, '<path fill="currentColor" d="M5 4.6c0-.9 1-1.4 1.7-.9l9.3 7.1a1.5 1.5 0 0 1 0 2.4l-9.3 7.1c-.7.5-1.7 0-1.7-.9ZM17.5 4h2.5v16h-2.5Z"/>', 38)
-boton("B_PLAY", 98, ACENTO, TINTA, '<path fill="currentColor" d="M7 4.3c0-1 1.1-1.6 1.9-1l11 7.7a1.2 1.2 0 0 1 0 2l-11 7.7c-.8.6-1.9 0-1.9-1Z"/>', 44)
-boton("B_PAUSA", 98, ACENTO, TINTA, '<path fill="currentColor" d="M6 4h4.500v16H6ZM13.500 4H18v16h-4.500Z"/>', 44)
-boton("B_NO", 84, FONDO_BTN, CREMA, f'<path {T} stroke-width="2.8" d="M6 6l12 12M18 6L6 18"/>', 38)
-boton("B_SI", 84, ACENTO, TINTA, f'<path {T} stroke-width="3" d="M5 12.5l4.500 4.500L19 7.500"/>', 42)
+boton("B_MIC", 104, FONDO_BTN, ACENTO, f'<g {T} stroke-width="2.2"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5v3"/></g>', 48)
+boton("B_PLAY", 112, ACENTO, TINTA, '<path fill="currentColor" d="M7 4.3c0-1 1.1-1.6 1.9-1l11 7.7a1.2 1.2 0 0 1 0 2l-11 7.7c-.8.6-1.9 0-1.9-1Z"/>', 52)
+boton("B_PAUSA", 112, ACENTO, TINTA, '<path fill="currentColor" d="M6 4h4.500v16H6ZM13.500 4H18v16h-4.500Z"/>', 52)
+boton("B_MIC2", 100, ACENTO, TINTA, f'<g {T} stroke-width="2.2"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5v3"/></g>', 46)
+boton("B_NO", 100, FONDO_BTN, CREMA, f'<path {T} stroke-width="2.8" d="M6 6l12 12M18 6L6 18"/>', 46)
+boton("B_SI", 100, ACENTO, TINTA, f'<path {T} stroke-width="3" d="M5 12.5l4.500 4.500L19 7.500"/>', 50)
 
 # ---- letras: 4 bits por pixel
 letras = [chr(c) for c in range(32, 127)] + [chr(c) for c in range(161, 256)] + list("–—‘’“”…·•")

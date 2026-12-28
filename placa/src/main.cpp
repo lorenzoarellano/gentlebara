@@ -1,11 +1,12 @@
 // Gentlebara: tu capibara controla la música de la Mac desde la pantalla.
 // La Mac (puente/) manda el estado y el espectro por USB; la placa manda toques y voz.
 #include <Arduino.h>
+#include <Preferences.h>
 #include <mbedtls/base64.h>
 #include "chips.h"
 #include "pantalla.h"
 
-enum Modo { REPRODUCTOR, ESCUCHA, COMPONE };
+enum Modo { REPRODUCTOR, ESCUCHA, COMPONE, LISTA, CALIBRA };
 static Modo modo = REPRODUCTOR;
 static bool conectado, tocando, sucio = true; static int oprimido = -1;
 static int volumen = 35; static float bpm = 90;
@@ -22,12 +23,34 @@ static void manda(const char *f, ...) {
 static void cambia(Modo m) { if (m != modo) { modo = m; oprimido = -1; inicioModo = inicioAnim = millis(); } sucio = true; }
 
 static bool hayPantalla, hayMicro;
-static int pruebaX, pruebaY, pruebaX2, pruebaMs; static volatile uint32_t pruebaIni;   // toque simulado, para probar sin dedo
+static int pruebaX, pruebaY, pruebaX2, pruebaY2, pruebaMs; static volatile uint32_t pruebaIni;   // toque simulado, para probar sin dedo
 static void captura() {                                // diagnóstico: manda la imagen por USB
   static uint8_t b[1000]; size_t t;
   xSemaphoreTake(puerto, portMAX_DELAY);
   for (int y = 0; y < AL; y++) { mbedtls_base64_encode(b, sizeof b, &t, (const uint8_t *)fila(y), AN * 2); Serial.printf("I %d ", y); Serial.write(b, t); Serial.print('\n'); }
   xSemaphoreGive(puerto);
+}
+
+// ---- canciones pedidas (las manda la Mac)
+struct Cancion { char n[80], i[48]; };
+static Cancion *lista; static int nLista, actual = -1; constexpr int MAXL = 40, FILA = 84, CAB = 74;
+static float rollo, impulso, entra;
+
+// ---- calibración: el sensor reporta el dedo recorrido; con 4 puntos se corrige para siempre
+static Preferences memo; static float calX = 1 / 1.22f, calX0 = 184 - 184 / 1.22f, calY = 1 / 1.28f, calY0 = 220 - 224 / 1.28f;
+static const int16_t PUNTO[4][2] = {{84, 100}, {284, 100}, {284, 348}, {84, 348}};
+static int paso; static float mx[4], my[4];
+static void calibra(int x, int y) {
+  mx[paso] = x; my[paso] = y; manda("calibra %d: %d %d", paso, x, y); sucio = true;
+  if (++paso < 4) return;
+  float iz = (mx[0] + mx[3]) / 2, de = (mx[1] + mx[2]) / 2, ar = (my[0] + my[1]) / 2, ab = (my[2] + my[3]) / 2;
+  float a = 200 / (de - iz), b = 248 / (ab - ar);
+  bool bien = a > .6f && a < 1.4f && b > .6f && b < 1.4f && fabsf(mx[0] - mx[3]) < 45 && fabsf(mx[1] - mx[2]) < 45 && fabsf(my[0] - my[1]) < 45 && fabsf(my[2] - my[3]) < 45;
+  manda("calibracion %s %.3f %.3f", bien ? "lista" : "repetir", a, b);
+  paso = 0; if (!bien) return;
+  calX = a; calX0 = 84 - iz * a; calY = b; calY0 = 100 - ar * b;
+  float v[4] = {calX, calX0, calY, calY0}; memo.putBytes("toque", v, sizeof v);
+  cambia(REPRODUCTOR);
 }
 
 // ---- mensajes de la Mac
@@ -39,7 +62,7 @@ static void mensaje(char *l) {
   if (!conectado) { conectado = true; sucio = true; inicioAnim = millis(); }
   ultimoMac = millis();
   if (l[0] == 'P') { captura(); return; }
-  if (l[0] == 'Z') { pruebaX2 = 0; pruebaMs = 300; sscanf(l + 1, "%d %d %d %d", &pruebaX, &pruebaY, &pruebaX2, &pruebaMs); pruebaIni = millis(); return; }
+  if (l[0] == 'Z') { pruebaX2 = pruebaY2 = 0; pruebaMs = 300; sscanf(l + 1, "%d %d %d %d %d", &pruebaX, &pruebaY, &pruebaX2, &pruebaMs, &pruebaY2); pruebaIni = millis(); return; }
   if (l[0] == '?') { manda("hola gentlebara pantalla=%d micro=%d interna=%d psram=%u", hayPantalla, hayMicro, escenaInterna(), (unsigned)ESP.getFreePsram() / 1024); return; }
   if (l[0] == 'S') {                                   // S tocando volumen bpm espectro(20 x 2 hex)
     int t, v, b, k = 0;
@@ -51,10 +74,16 @@ static void mensaje(char *l) {
   } else if (l[0] == 'T') {
     char *tab = strchr(r, '\t'); if (!tab) return;
     *tab = 0; copia(titulo, sizeof titulo, r); copia(info, sizeof info, tab + 1);
-  } else if (l[0] == 'H') copia(oido, sizeof oido, r);
+  } else if (l[0] == 'N') { nLista = 0; actual = -1; sucio = true; }
+  else if (l[0] == 'L') {                              // L i esActual nombre<tab>detalle
+    int i, a, k = 0; if (sscanf(r, "%d %d %n", &i, &a, &k) < 2 || i < 0 || i >= MAXL) return;
+    char *tab = strchr(r + k, '\t'); if (!tab) return;
+    *tab = 0; strlcpy(lista[i].n, r + k, 80); strlcpy(lista[i].i, tab + 1, 48); nLista = max(nLista, i + 1); if (a) actual = i; sucio = true;
+  } else if (l[0] == 'K') { paso = 0; cambia(CALIBRA); }
+  else if (l[0] == 'H') copia(oido, sizeof oido, r);
   else if (l[0] == 'F') grabando = false;              // la Mac ya oyó el final de la frase
   else if (l[0] == 'C') { copia(oido, sizeof oido, r); grabando = false; cambia(COMPONE); }
-  else if (l[0] == 'D') { grabando = false; cambia(REPRODUCTOR); }
+  else if (l[0] == 'D') { grabando = false; if (modo == ESCUCHA || modo == COMPONE) cambia(REPRODUCTOR); }
   else if (l[0] == 'E') { copia(aviso, sizeof aviso, r); avisoHasta = millis() + 4500; grabando = false; cambia(REPRODUCTOR); }
 }
 static void leeMac() {
@@ -63,7 +92,7 @@ static void leeMac() {
     char c = Serial.read();
     if (c == '\n') { l[n] = 0; if (n) mensaje(l); n = 0; } else if (c != '\r' && n < (int)sizeof l - 1) l[n++] = c;
   }
-  if (conectado && millis() - ultimoMac > 2500) { conectado = tocando = grabando = false; memset(meta, 0, sizeof meta); cambia(REPRODUCTOR); sucio = true; }
+  if (conectado && millis() - ultimoMac > 2500) { conectado = tocando = grabando = false; memset(meta, 0, sizeof meta); if (modo != CALIBRA) cambia(REPRODUCTOR); sucio = true; }
 }
 
 // ---- micrófono: 40 ms por mensaje, en base64
@@ -82,64 +111,84 @@ static void tareaMicro(void *) {
 
 // ---- botones y volumen
 struct Boton { int x, y, d; const char *orden; };
-static const Boton JUGAR[] = {{31, 339, 84, "rec"}, {135, 332, 98, "toggle"}, {253, 339, 84, "next"}};
-static const Boton DICTA[] = {{78, 348, 84, "cancel"}, {206, 348, 84, "send"}};
+static const Boton JUGAR[] = {{64, 326, 104, "rec"}, {192, 322, 112, "toggle"}};
+static const Boton DICTA[] = {{72, 334, 100, "cancel"}, {196, 334, 100, "send"}};
 // El dedo se lee en su propia tarea, cada 8 ms: si dependiera del dibujo, se perderían los toques cortos.
 struct Dedo { bool baja; int16_t x, y; uint16_t ms; };
-static QueueHandle_t dedos; static volatile int dedoX, dedoY;
+static QueueHandle_t dedos; static volatile int dedoX, dedoY; static volatile bool dedoAbajo;
 static void tareaToque(void *) {
   bool abajo = false; int fallas = 0; uint32_t ini = 0; TickType_t reloj = xTaskGetTickCount();
   for (;;) {
     int x, y; bool hay = toqueLee(x, y);
+    if (hay && modo != CALIBRA) { x = constrain((int)(x * calX + calX0), 0, AN - 1); y = constrain((int)(y * calY + calY0), 0, AL - 1); }
     if (pruebaIni) {
-      int dt = millis() - pruebaIni; hay = dt < pruebaMs; x = pruebaX + (pruebaX2 ? (pruebaX2 - pruebaX) * dt / pruebaMs : 0); y = pruebaY;
+      int dt = millis() - pruebaIni; hay = dt < pruebaMs; x = pruebaX + (pruebaX2 ? (pruebaX2 - pruebaX) * dt / pruebaMs : 0); y = pruebaY + (pruebaY2 ? (pruebaY2 - pruebaY) * dt / pruebaMs : 0);
       if (!hay) pruebaIni = 0;
     }
     if (hay) {
       fallas = 0; dedoX = x; dedoY = y;
+      dedoAbajo = true;
       if (!abajo) { abajo = true; ini = millis(); Dedo d{true, (int16_t)x, (int16_t)y, 0}; xQueueSend(dedos, &d, 0); }
     } else if (abajo && ++fallas >= 3) {                 // tolera lecturas perdidas
-      abajo = false; Dedo d{false, (int16_t)dedoX, (int16_t)dedoY, (uint16_t)min<uint32_t>(millis() - ini, 65535)}; xQueueSend(dedos, &d, 0);
+      abajo = dedoAbajo = false; Dedo d{false, (int16_t)dedoX, (int16_t)dedoY, (uint16_t)min<uint32_t>(millis() - ini, 65535)}; xQueueSend(dedos, &d, 0);
     }
     vTaskDelayUntil(&reloj, pdMS_TO_TICKS(8));
   }
 }
-static int cual(int x, int y) {
-  // Toda la franja de abajo son botones, por columnas. El sensor reporta el dedo más abajo y más hacia
-  // las orillas de lo que se ve (medido con toques reales), así que un círculo exacto fallaba.
-  if (!conectado || modo == COMPONE || y < 300 || millis() - inicioModo < 300) return -1;
-  if (modo == ESCUCHA) return x < AN / 2 ? 0 : 1;
-  return x < 118 ? 0 : x < 250 ? 1 : 2;
+static int cual(int x, int y) {                          // franja de abajo, por mitades
+  if (!conectado || (modo != REPRODUCTOR && modo != ESCUCHA) || y < 305) return -1;
+  return x < 180 ? 0 : 1;
 }
 static void ejecuta(const char *o) {
   if (!strcmp(o, "rec") || (!strcmp(o, "send") && !grabando && !oido[0])) { oido[0] = 0; aviso[0] = 0; grabando = true; cambia(ESCUCHA); manda("rec"); }
   else if (!strcmp(o, "cancel")) { grabando = false; cambia(REPRODUCTOR); manda("cancel"); }
   else if (!strcmp(o, "send")) { grabando = false; manda("send"); }
-  else {
-    if (!strcmp(o, "next")) { strlcpy(aviso, "Otra pieza, mismo estilo", sizeof aviso); avisoHasta = millis() + 2500; sucio = true; }
-    manda("%s", o);
-  }
+  else manda("%s", o);
 }
+static float fondoLista() { return max(0, nLista * FILA - (AL - CAB - 24)); }
 static void toque() {
-  static bool abajo, desliza, sigue; static int x0, v0; static uint32_t marca; Dedo d;
+  enum Gesto { NADA, VOLUMEN, LADO, RUEDA };
+  static bool abajo, vale; static Gesto g; static int x0, y0, v0, yAnt; static float r0; static uint32_t marca, tAnt; Dedo d;
+  auto mueve = [&](int x, int y) {
+    int dx = x - x0, dy = y - y0;
+    if (g == NADA && max(abs(dx), abs(dy)) > 18) {       // ya no es un toque: es un gesto
+      if (oprimido >= 0) { oprimido = -1; sucio = true; }
+      if (abs(dx) > abs(dy)) g = LADO;
+      else { g = modo == LISTA ? RUEDA : VOLUMEN; y0 = y; }
+      dy = y - y0;
+    }
+    if (g == VOLUMEN && modo == REPRODUCTOR) {
+      int v = constrain(v0 - dy * 100 / 240, 0, 100); volHasta = millis() + 1200;
+      if (v != volumen) { volumen = v; manda("vol %d", v); }
+    } else if (g == RUEDA && modo == LISTA) {
+      rollo = r0 - dy; float m = fondoLista(); if (rollo < 0) rollo /= 3; else if (rollo > m) rollo = m + (rollo - m) / 3;
+      uint32_t h = millis(); if (h > tAnt) { impulso = .6f * impulso + .4f * (yAnt - y) * 1000.f / (h - tAnt); tAnt = h; yAnt = y; }
+      sucio = true;
+    } else if (g == LADO && vale && abs(dx) > 55) {
+      if (dx < 0 && modo == REPRODUCTOR) { vale = false; rollo = impulso = 0; entra = 1; cambia(LISTA); manda("lista"); }
+      else if (dx > 0 && modo == LISTA) { vale = false; cambia(REPRODUCTOR); }
+    }
+  };
   while (xQueueReceive(dedos, &d, 0)) {
     ultimoUso = millis();
     if (d.baja) {
-      abajo = true; sigue = false; x0 = d.x; v0 = volumen;
-      int b = cual(d.x, d.y); desliza = b < 0 && d.y < 245 && conectado && modo == REPRODUCTOR;
-      if (b >= 0) { oprimido = b; marca = millis(); sucio = true; ejecuta((modo == ESCUCHA ? DICTA : JUGAR)[b].orden); }   // actúa al tocar
-    } else { abajo = desliza = false; manda("toque %d %d %d ms", d.x, d.y, d.ms); }
-  }
-  if (oprimido >= 0 && !abajo && millis() - marca > 110) { oprimido = -1; sucio = true; }   // que se alcance a ver
-  if (abajo) ultimoUso = millis();
-  if (abajo && desliza) {
-    if (abs(dedoX - x0) > 10) sigue = true;
-    if (sigue) {
-      int v = constrain(v0 + (dedoX - x0) * 100 / 260, 0, 100);
-      volHasta = millis() + 1200;
-      if (v != volumen) { volumen = v; manda("vol %d", v); }
+      abajo = vale = conectado && millis() - inicioModo > 250; g = NADA; x0 = d.x; y0 = yAnt = d.y; v0 = volumen; r0 = rollo; impulso = 0; tAnt = millis();
+      if (abajo && (oprimido = cual(d.x, d.y)) >= 0) { marca = millis(); sucio = true; }
+    } else {
+      if (modo == CALIBRA) calibra(d.x, d.y);
+      else if (abajo) {
+        mueve(d.x, d.y);
+        if (g == NADA && oprimido >= 0) ejecuta((modo == ESCUCHA ? DICTA : JUGAR)[oprimido].orden);
+        else if (g == NADA && modo == LISTA && d.y >= CAB) {
+          int i = (d.y - CAB + rollo) / FILA;
+          if (i >= 0 && i < nLista) { actual = i; manda("pon %d", i); strlcpy(aviso, "Cambiando…", sizeof aviso); avisoHasta = millis() + 1500; cambia(REPRODUCTOR); }
+        } else if (g == NADA && modo == LISTA) cambia(REPRODUCTOR);     // tocar el encabezado regresa
+      }
+      abajo = false; manda("toque %d %d %d ms", d.x, d.y, d.ms);
     }
   }
+  if (oprimido >= 0 && !abajo && millis() - marca > 110) { oprimido = -1; sucio = true; }
+  if (abajo) { ultimoUso = millis(); mueve(dedoX, dedoY); }
 }
 
 // ---- secuencias de la capibara (cuadro, milisegundos)
@@ -176,7 +225,14 @@ static void vuela(const Masc &m, const Clave *r, float t, float x, float y, uint
   adorno(m, x + L(r[i].x, r[i + 1].x), y + L(r[i].y, r[i + 1].y), L(r[i].e, r[i + 1].e), L(r[i].g, r[i + 1].g), c, L(r[i].a, r[i + 1].a));
 }
 
-static uint32_t usEnvio, usCuadro;
+static uint32_t usEnvio, usCuadro, cuadroN;
+static void marco(uint32_t ms, float dt, bool completo) {
+  static float giro, pulso; float n = 0; for (float v : nivel) n = max(n, v);
+  if (modo == ESCUCHA) n = nivelVoz;
+  pulso += ((tocando || modo != REPRODUCTOR ? .62f + .38f * n : .42f + .08f * sinf(ms * .0015f)) - pulso) * min(1.f, dt * 8);
+  giro -= dt * (tocando ? bpm / 1500 : .02f); giro -= floorf(giro);
+  borde(giro, pulso, completo);
+}
 static void escena(uint32_t ms, float dt) {
   static float compas; const bool volVisible = modo == REPRODUCTOR && (int32_t)(volHasta - millis()) > 0;
   limpia(0, 250);
@@ -193,7 +249,7 @@ static void escena(uint32_t ms, float dt) {
   if (modo == ESCUCHA) {
     capibara(cuadro(sEsc, nEsc, tEsc, t), 62, 2);
     const Masc *o[] = {&ONDA0, &ONDA1, &ONDA2};
-    for (int i = 0; i < 3; i++) { float f = fmodf(s / 1.2f + i * .167f, 1); adorno(*o[i], 254, 44, 1, 0, CREMA, .15f + .85f * (f < .4f ? f / .4f : (1 - f) / .6f)); }
+    for (int i = 0; i < 3; i++) { float f = fmodf(s / 1.2f + i * .167f, 1); adorno(*o[i], 250, 56, .9f, 0, CREMA, .15f + .85f * (f < .4f ? f / .4f : (1 - f) / .6f)); }
   } else if (modo == COMPONE) {
     capibara(cuadro(sCom, nCom, tCom, t), 62, 2);
     static const struct { float x, y, e, d; uint16_t c; } Q[] = {{253, 39, 1, 0, ACENTO}, {303, 21, .76, .33, CREMA}, {303, 69, .88, .67, AMBAR}, {72, 36, .82, .5, ACENTO}};
@@ -208,10 +264,11 @@ static void escena(uint32_t ms, float dt) {
   }
   if (volVisible) {
     char v[8]; snprintf(v, sizeof v, "%d %%", volumen);
-    rectangulo(54, 20, 260, 64, 32, BORDE); rectangulo(55, 21, 258, 62, 31, CIRUELA);
-    rectangulo(76, 46, 130, 12, 6, VINO); if (volumen) rectangulo(76, 46, max(12, 130 * volumen / 100), 12, 6, ACENTO);
-    texto(F28, v, 292 - anchoTexto(F28, v), 34, CREMA);
+    rectangulo(54, 24, 260, 64, 32, BORDE); rectangulo(55, 25, 258, 62, 31, CIRUELA);
+    rectangulo(76, 50, 130, 12, 6, VINO); if (volumen) rectangulo(76, 50, max(12, 130 * volumen / 100), 12, 6, ACENTO);
+    texto(F28, v, 292 - anchoTexto(F28, v), 38, CREMA);
   }
+  marco(ms, dt, cuadroN % 3 == 0);
   uint32_t a = micros(); envia(0, 250); usEnvio += micros() - a;
 }
 static void panel(uint32_t ms) {
@@ -219,12 +276,12 @@ static void panel(uint32_t ms) {
   static uint32_t punto; bool anima = modo == COMPONE && ms - punto > 60;
   if (ha != habiaAviso) { habiaAviso = ha; sucio = true; }
   bool es = modo == ESCUCHA && !grabando; if (es != espera) { espera = es; sucio = true; }
-  if (!sucio && !anima) return;
+  if (!sucio && !anima) { if (cuadroN % 3 == 0) enviaBordeAbajo(); return; }
   sucio = false; punto = ms; limpia(250, AL);
   if (modo == ESCUCHA) {
-    textoCentrado(F22, grabando ? "Te escucho" : oido[0] ? "¿Creo esta música?" : "No te oí", 253, ACENTO);
-    if (oido[0]) textoDosLineas(F28, oido, 281, 32, CREMA); else textoDosLineas(F28, grabando ? "Dime qué quieres oír" : "Toca el micrófono y prueba otra vez", 281, 32, SUAVE);
-    boton(B_NO, DICTA[0].x, DICTA[0].y, oprimido == 0); boton(grabando || oido[0] ? B_SI : B_MIC, DICTA[1].x, DICTA[1].y, oprimido == 1);
+    textoCentrado(F22, grabando ? "Te escucho" : oido[0] ? "¿Creo esta música?" : "No te oí", 250, ACENTO);
+    if (oido[0]) textoDosLineas(F28, oido, 276, 29, CREMA); else textoDosLineas(F28, grabando ? "Dime qué quieres oír" : "Toca el micrófono y prueba otra vez", 276, 29, SUAVE);
+    boton(B_NO, DICTA[0].x, DICTA[0].y, oprimido == 0); boton(grabando || oido[0] ? B_SI : B_MIC2, DICTA[1].x, DICTA[1].y, oprimido == 1);
   } else if (modo == COMPONE) {
     String q = String("“") + oido + "”";
     textoCentrado(F30, "Componiendo", 264, CREMA); textoDosLineas(F22, q.c_str(), 306, 28, SUAVE);
@@ -233,17 +290,53 @@ static void panel(uint32_t ms) {
     textoCentrado(F30, "Gentlebara", 262, CREMA);
     textoDosLineas(F22, "Conecta el USB y abre el puente en tu Mac", 306, 30, SUAVE);
   } else {
-    textoCentrado(F30, titulo, 254, CREMA); textoCentrado(F22, ha ? aviso : info, 291, ha ? AMBAR : SUAVE);
-    const Masc *m[] = {&B_MIC, tocando ? &B_PAUSA : &B_PLAY, &B_SIG};
-    for (int i = 0; i < 3; i++) boton(*m[i], JUGAR[i].x, JUGAR[i].y, oprimido == i);
+    textoCentrado(F30, titulo, 250, CREMA); textoCentrado(F22, ha ? aviso : info, 286, ha ? AMBAR : SUAVE);
+    const Masc *m[] = {&B_MIC, tocando ? &B_PAUSA : &B_PLAY};
+    for (int i = 0; i < 2; i++) boton(*m[i], JUGAR[i].x, JUGAR[i].y, oprimido == i);
   }
-  envia(250, AL);
+  marco(ms, 0, true); envia(250, AL);
+}
+static void pantallaLista(uint32_t ms, float dt) {
+  bool mueve = fabsf(impulso) > 8 || entra > .002f; float m = fondoLista();
+  if (!dedoAbajo) {                                     // inercia y rebote
+    if (fabsf(impulso) > 8) { rollo += impulso * dt; impulso *= expf(-4 * dt); }
+    float q = rollo < 0 ? 0 : rollo > m ? m : rollo;
+    if (fabsf(q - rollo) > .5f) { rollo += (q - rollo) * min(1.f, dt * 12); impulso *= .8f; mueve = true; } else rollo = q == rollo ? rollo : q;
+  }
+  entra *= expf(-12 * dt); int ex = entra * AN;
+  if (!sucio && !mueve && !tocando) { marco(ms, dt, true); if (cuadroN % 3 == 0) envia(0, AL); return; }
+  sucio = false; limpia(0, AL);
+  for (int i = max(0, (int)(rollo / FILA)); i < nLista; i++) {
+    int y = CAB + i * FILA - (int)rollo; if (y >= AL) break;
+    bool es = i == actual;
+    if (es) rectangulo(18 + ex, y + 3, 332, FILA - 6, 24, VINO);
+    for (int k = 0; es && k < 3; k++) { int h = tocando ? 8 + 22 * fabsf(sinf(ms * .005f + k * 1.3f)) : 8; rectangulo(34 + k * 9 + ex, y + FILA / 2 + 15 - h, 6, h, 3, ACENTO); }
+    int x = (es ? 70 : 34) + ex, w = 334 - x + ex;
+    textoCorto(F28, lista[i].n, x, y + 8, es ? ACENTO : CREMA, w); textoCorto(F22, lista[i].i, x, y + 43, SUAVE, w);
+  }
+  limpia(0, CAB - 4);
+  textoCentrado(F28, "Tus canciones", 24, CREMA);
+  if (!nLista) textoDosLineas(F22, "Pide una con el micrófono y aparecerá aquí", 190, 30, SUAVE, 290);
+  if (m > 0) { int h = 300 * 300 / (300 + m); rectangulo(354, 80 + (int)(constrain(rollo / m, 0.f, 1.f) * (280 - h)), 4, h, 2, BORDE); }
+  marco(ms, dt, true); envia(0, AL);
+}
+static void pantallaCalibra(uint32_t ms) {
+  limpia(0, AL);
+  textoCentrado(F28, "Toca el centro", 186, CREMA); textoCentrado(F22, "de cada círculo", 222, SUAVE);
+  char p[12]; snprintf(p, sizeof p, "%d de 4", paso + 1); textoCentrado(F22, p, 252, ACENTO);
+  int x = PUNTO[paso][0], y = PUNTO[paso][1], g = 24 + 5 * sinf(ms * .006f);
+  rectangulo(x - g, y - g, g * 2, g * 2, g, ACENTO, .35f); rectangulo(x - 9, y - 9, 18, 18, 9, CREMA);
+  envia(0, AL);
 }
 
 void setup() {
-  Serial.setRxBufferSize(2048); Serial.setTxBufferSize(8192);
+  Serial.setRxBufferSize(4096); Serial.setTxBufferSize(8192);
   Serial.begin(115200); Serial.setTxTimeoutMs(20);
   puerto = xSemaphoreCreateMutex();
+  lista = (Cancion *)ps_calloc(MAXL, sizeof(Cancion));
+  memo.begin("gentlebara"); float v[4];
+  if (memo.getBytes("toque", v, sizeof v) == sizeof v) { calX = v[0]; calX0 = v[1]; calY = v[2]; calY0 = v[3]; }
+  else modo = CALIBRA;
   chipsInicia();
   hayPantalla = pantallaInicia(); hayMicro = microInicia();
   secuencias();
@@ -256,10 +349,11 @@ void loop() {
   static uint32_t ant = millis(), cuenta, desde; static uint8_t brillo;
   uint32_t ms = millis(); float dt = min(.1f, (ms - ant) / 1000.f); ant = ms;
   leeMac(); toque();
-  if (tocando || modo != REPRODUCTOR) ultimoUso = ms;
+  if (tocando || modo == ESCUCHA || modo == COMPONE) ultimoUso = ms;
   uint8_t b = ms - ultimoUso > 120000 ? 60 : 208;         // descansa la pantalla tras 2 min dormida
   if (b != brillo) pantallaBrillo(brillo = b);
-  uint32_t u0 = micros(); escena(ms, dt); panel(ms); usCuadro += micros() - u0;
+  uint32_t u0 = micros(); cuadroN++;
+  if (modo == LISTA) pantallaLista(ms, dt); else if (modo == CALIBRA) pantallaCalibra(ms); else { escena(ms, dt); panel(ms); } usCuadro += micros() - u0;
   cuenta++;
   if (ms - desde >= 5000) { if (conectado) manda("fps %u dibujo=%u envio=%u us", (unsigned)(cuenta * 1000 / (ms - desde)), (unsigned)((usCuadro - usEnvio) / cuenta), (unsigned)(usEnvio / cuenta)); cuenta = usCuadro = usEnvio = 0; desde = ms; }
   int falta = 25 - (int)(millis() - ms); if (falta > 0) delay(falta);

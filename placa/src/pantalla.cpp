@@ -58,9 +58,12 @@ static void pixeles(const uint16_t *p, int bytes) {
     p += n / 2; bytes -= n;
   }
 }
-void envia(int y0, int y1) {
-  ventana(0x2A, COL0, COL0 + AN - 1); ventana(0x2B, y0, y1 - 1); orden(0x2C);
+static void zona(int x0, int x1, int y0, int y1) {
+  ventana(0x2A, COL0 + x0, COL0 + x1 - 1); ventana(0x2B, y0, y1 - 1); orden(0x2C);
   digitalWrite(CS, LOW); primero = true;
+}
+void envia(int y0, int y1) {
+  zona(0, AN, y0, y1);
   if (y0 < CORTE) {
     int f = min(y1, CORTE);
     if (esp_ptr_internal(arriba)) pixeles(fil(y0), (f - y0) * AN * 2);
@@ -87,6 +90,48 @@ static inline void pix(int x, int y, uint16_t c, float a) {
   uint16_t *p = fil(y) + x;
   *p = vol(a >= 1 ? c : mezcla(vol(*p), c, (int)(a * 32 + .5f)));
 }
+
+// ---- marco degradado: se calcula una vez qué pixeles toca, y en cada cuadro solo se les cambia el color
+struct Orilla { uint16_t x, y; uint8_t ang, a; };
+static Orilla *orilla; static int nOrilla, nArriba;
+constexpr int GROSOR = 6, RADIO = 58, FAJA = 8, ESQ = 388;
+static void preparaBorde() {
+  orilla = (Orilla *)heap_caps_malloc(sizeof(Orilla) * 12000, MALLOC_CAP_SPIRAM);
+  for (int y = 0; y < AL; y++) {
+    if (y == CORTE) nArriba = nOrilla;
+    for (int x = 0; x < AN; x++) {
+      if (x == FAJA + 1 && y > RADIO && y < AL - RADIO) x = AN - FAJA - 1;
+      float qx = fabsf(x + .5f - AN / 2.f) - (AN / 2.f - RADIO), qy = fabsf(y + .5f - AL / 2.f) - (AL / 2.f - RADIO);
+      float d = hypotf(max(qx, 0.f), max(qy, 0.f)) + min(max(qx, qy), 0.f) - RADIO;      // <0 adentro
+      float a = min(constrain(.5f - d, 0.f, 1.f), constrain(d + GROSOR + .5f, 0.f, 1.f));
+      if (a <= 0 || nOrilla >= 12000) continue;
+      orilla[nOrilla++] = {(uint16_t)x, (uint16_t)y, (uint8_t)((atan2f(y - AL / 2.f, x - AN / 2.f) / TWO_PI + 1) * 256), (uint8_t)(a * 32)};
+    }
+  }
+}
+void borde(float giro, float brillo, bool completo) {
+  if (!orilla) preparaBorde();
+  // rosa -> ámbar -> menta -> violeta -> rosa
+  static const uint8_t P[5][3] = {{240, 149, 200}, {242, 184, 109}, {180, 231, 199}, {150, 92, 190}, {240, 149, 200}};
+  uint16_t col[256];
+  for (int i = 0; i < 256; i++) {
+    float f = i / 256.f + giro; f = (f - floorf(f)) * 4; int k = f; f -= k; f = f * f * (3 - 2 * f); int c[3];
+    for (int j = 0; j < 3; j++) c[j] = (P[k][j] + (P[k + 1][j] - P[k][j]) * f) * brillo;
+    col[i] = rgb(c[0] << 16 | c[1] << 8 | c[2]);
+  }
+  for (int i = 0, n = completo ? nOrilla : nArriba; i < n; i++) {
+    const Orilla &o = orilla[i]; fil(o.y)[o.x] = vol(o.a >= 32 ? col[o.ang] : mezcla(NEGRO, col[o.ang], o.a));
+  }
+}
+void enviaBordeAbajo() {
+  for (int x : {0, AN - FAJA}) {
+    zona(x, x + FAJA, CORTE, ESQ);
+    for (int y = CORTE; y < ESQ; y++) memcpy(puente + (y - CORTE) * FAJA, fil(y) + x, FAJA * 2);
+    pixeles(puente, (ESQ - CORTE) * FAJA * 2); digitalWrite(CS, HIGH);
+  }
+  envia(ESQ, AL);
+}
+
 void rectangulo(int x, int y, int w, int h, float r, uint16_t c, float alfa) {
   r = min(r, min(w, h) / 2.f);
   for (int j = 0; j < h; j++) {
@@ -195,4 +240,8 @@ void textoDosLineas(const Fuente &f, const char *s, int y, int salto, uint16_t c
   linea(f, s, e, y, c, maximo, false);
   while (s[e] == ' ') e++;
   textoCentrado(f, s + e, y + salto, c, maximo);
+}
+void textoCorto(const Fuente &f, const char *s, int x, int y, uint16_t c, int maximo) {
+  if (anchoTexto(f, s) <= maximo) { texto(f, s, x, y, c); return; }
+  String t = String(s).substring(0, cabe(f, s, strlen(s), maximo - anchoTexto(f, "…"))); t.trim(); t += "…"; texto(f, t.c_str(), x, y, c);
 }

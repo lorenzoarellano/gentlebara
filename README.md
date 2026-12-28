@@ -14,8 +14,9 @@ y maneja [gentle-stream](https://github.com/Gentleman-Programming), el reproduct
 | En la pantalla | Qué hace |
 |---|---|
 | Botón central | Reproduce o pausa. En pausa, la capibara se duerme |
-| Flecha | Otra pieza del mismo estilo (no gasta tokens) |
-| Deslizar sobre la capibara | Volumen |
+| Deslizar hacia arriba o abajo | Sube o baja el volumen |
+| Deslizar de derecha a izquierda | Abre "Tus canciones"; toca una para ponerla (no gasta tokens) |
+| Deslizar de izquierda a derecha en la lista | Regresa al reproductor |
 | Micrófono | Dicta qué música quieres; ✓ la crea, ✕ cancela |
 
 Mientras dictas, la música se pausa sola. La voz se transcribe **en tu Mac**, sin internet.
@@ -47,3 +48,8 @@ El puente usa el socket interno de gentle-stream porque es rápido; una actualiz
 ## Derechos
 
 La capibara y el logo son de The Capibara: no se pueden reutilizar. La letra Figtree usa licencia OFL (`arte/fuentes/OFL.txt`).
+
+## Ajustar el toque
+
+`uv run puente/gentlebara.py --calibrar` pide tocar cuatro círculos y guarda el ajuste en la placa.
+El historial de canciones vive en `datos/canciones.json` (solo en esta Mac, máximo 40).
