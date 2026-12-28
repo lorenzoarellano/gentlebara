@@ -7,7 +7,7 @@
 
 enum Modo { REPRODUCTOR, ESCUCHA, COMPONE };
 static Modo modo = REPRODUCTOR;
-static bool conectado, tocando, sucio = true;
+static bool conectado, tocando, sucio = true; static int oprimido = -1;
 static int volumen = 35; static float bpm = 90;
 static char titulo[128] = "Gentlebara", info[96] = "", oido[256] = "", aviso[96] = "";
 static float meta[20], nivel[20];
@@ -19,10 +19,10 @@ static void manda(const char *f, ...) {
   char b[64]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a);
   xSemaphoreTake(puerto, portMAX_DELAY); Serial.println(b); xSemaphoreGive(puerto);
 }
-static void cambia(Modo m) { if (m != modo) { modo = m; inicioModo = millis(); } sucio = true; }
+static void cambia(Modo m) { if (m != modo) { modo = m; oprimido = -1; inicioModo = millis(); } sucio = true; }
 
 static bool hayPantalla, hayMicro;
-static int pruebaX, pruebaY, pruebaX2; static uint32_t pruebaIni;   // toque simulado, para probar sin dedo
+static int pruebaX, pruebaY, pruebaX2, pruebaMs; static volatile uint32_t pruebaIni;   // toque simulado, para probar sin dedo
 static void captura() {                                // diagnóstico: manda la imagen por USB
   static uint8_t b[1000]; size_t t;
   xSemaphoreTake(puerto, portMAX_DELAY);
@@ -39,7 +39,7 @@ static void mensaje(char *l) {
   if (!conectado) { conectado = true; sucio = true; inicioModo = millis(); }
   ultimoMac = millis();
   if (l[0] == 'P') { captura(); return; }
-  if (l[0] == 'Z') { pruebaX2 = 0; sscanf(l + 1, "%d %d %d", &pruebaX, &pruebaY, &pruebaX2); pruebaIni = millis(); return; }
+  if (l[0] == 'Z') { pruebaX2 = 0; pruebaMs = 300; sscanf(l + 1, "%d %d %d %d", &pruebaX, &pruebaY, &pruebaX2, &pruebaMs); pruebaIni = millis(); return; }
   if (l[0] == '?') { manda("hola gentlebara pantalla=%d micro=%d interna=%d psram=%u", hayPantalla, hayMicro, escenaInterna(), (unsigned)ESP.getFreePsram() / 1024); return; }
   if (l[0] == 'S') {                                   // S tocando volumen bpm espectro(20 x 2 hex)
     int t, v, b, k = 0;
@@ -84,40 +84,61 @@ static void tareaMicro(void *) {
 struct Boton { int x, y, d; const char *orden; };
 static const Boton JUGAR[] = {{31, 339, 84, "rec"}, {135, 332, 98, "toggle"}, {253, 339, 84, "next"}};
 static const Boton DICTA[] = {{78, 348, 84, "cancel"}, {206, 348, 84, "send"}};
-static int oprimido = -1;
-static void toque() {
-  static bool antes, sigue; static int x0, y0, v0, x, y; static uint32_t ult; static int perdidos;
-  if (millis() - ult < 12) return;
-  ult = millis();
-  int nx, ny; bool hay = toqueLee(nx, ny);
-  if (pruebaIni) {
-    float f = (millis() - pruebaIni) / 300.f; hay = f < 1; nx = pruebaX + (pruebaX2 ? (pruebaX2 - pruebaX) * f : 0); ny = pruebaY;
-    if (!hay) pruebaIni = 0;
+// El dedo se lee en su propia tarea, cada 8 ms: si dependiera del dibujo, se perderían los toques cortos.
+struct Dedo { bool baja; int16_t x, y; uint16_t ms; };
+static QueueHandle_t dedos; static volatile int dedoX, dedoY;
+static void tareaToque(void *) {
+  bool abajo = false; int fallas = 0; uint32_t ini = 0; TickType_t reloj = xTaskGetTickCount();
+  for (;;) {
+    int x, y; bool hay = toqueLee(x, y);
+    if (pruebaIni) {
+      int dt = millis() - pruebaIni; hay = dt < pruebaMs; x = pruebaX + (pruebaX2 ? (pruebaX2 - pruebaX) * dt / pruebaMs : 0); y = pruebaY;
+      if (!hay) pruebaIni = 0;
+    }
+    if (hay) {
+      fallas = 0; dedoX = x; dedoY = y;
+      if (!abajo) { abajo = true; ini = millis(); Dedo d{true, (int16_t)x, (int16_t)y, 0}; xQueueSend(dedos, &d, 0); }
+    } else if (abajo && ++fallas >= 3) {                 // tolera lecturas perdidas
+      abajo = false; Dedo d{false, (int16_t)dedoX, (int16_t)dedoY, (uint16_t)min<uint32_t>(millis() - ini, 65535)}; xQueueSend(dedos, &d, 0);
+    }
+    vTaskDelayUntil(&reloj, pdMS_TO_TICKS(8));
   }
-  if (!hay && antes && ++perdidos < 3) return;         // tolera lecturas perdidas
-  if (hay) { perdidos = 0; x = nx; y = ny; ultimoUso = millis(); }
-  const Boton *b = modo == ESCUCHA ? DICTA : JUGAR; int nb = !conectado || modo == COMPONE ? 0 : modo == ESCUCHA ? 2 : 3;
-  auto cual = [&] { for (int i = 0; i < nb; i++) if (hypotf(x - b[i].x - b[i].d / 2.f, y - b[i].y - b[i].d / 2.f) < b[i].d / 2.f + 8) return i; return -1; };
-  if (hay && !antes) { x0 = x; y0 = y; v0 = volumen; sigue = false; oprimido = cual(); if (oprimido >= 0) sucio = true; }
-  else if (hay && conectado && modo == REPRODUCTOR && y0 < 245 && oprimido < 0) {
-    if (abs(x - x0) > 10) sigue = true;
+}
+static int cual(int x, int y) {                          // el botón más cercano, con margen para el dedo
+  if (!conectado || modo == COMPONE) return -1;
+  const Boton *b = modo == ESCUCHA ? DICTA : JUGAR; int mejor = -1; float dm = 18;
+  for (int i = 0; i < (modo == ESCUCHA ? 2 : 3); i++) {
+    float d = hypotf(x - b[i].x - b[i].d / 2.f, y - b[i].y - b[i].d / 2.f) - b[i].d / 2.f;
+    if (d < dm) { dm = d; mejor = i; }
+  }
+  return mejor;
+}
+static void ejecuta(const char *o) {
+  if (!strcmp(o, "rec") || (!strcmp(o, "send") && !grabando && !oido[0])) { oido[0] = 0; aviso[0] = 0; grabando = true; cambia(ESCUCHA); manda("rec"); }
+  else if (!strcmp(o, "cancel")) { grabando = false; cambia(REPRODUCTOR); manda("cancel"); }
+  else if (!strcmp(o, "send")) { grabando = false; manda("send"); }
+  else manda("%s", o);
+}
+static void toque() {
+  static bool abajo, desliza, sigue; static int x0, v0; static uint32_t marca; Dedo d;
+  while (xQueueReceive(dedos, &d, 0)) {
+    ultimoUso = millis();
+    if (d.baja) {
+      abajo = true; sigue = false; x0 = d.x; v0 = volumen;
+      int b = cual(d.x, d.y); desliza = b < 0 && d.y < 245 && conectado && modo == REPRODUCTOR;
+      if (b >= 0) { oprimido = b; marca = millis(); sucio = true; ejecuta((modo == ESCUCHA ? DICTA : JUGAR)[b].orden); }   // actúa al tocar
+    } else { abajo = desliza = false; manda("toque %d %d %d ms", d.x, d.y, d.ms); }
+  }
+  if (oprimido >= 0 && !abajo && millis() - marca > 110) { oprimido = -1; sucio = true; }   // que se alcance a ver
+  if (abajo) ultimoUso = millis();
+  if (abajo && desliza) {
+    if (abs(dedoX - x0) > 10) sigue = true;
     if (sigue) {
-      int v = constrain(v0 + (x - x0) * 100 / 260, 0, 100);
+      int v = constrain(v0 + (dedoX - x0) * 100 / 260, 0, 100);
       volHasta = millis() + 1200;
       if (v != volumen) { volumen = v; manda("vol %d", v); }
     }
-  } else if (!hay && antes) {
-    int s = cual(); 
-    if (oprimido >= 0 && s == oprimido) {
-      const char *o = b[s].orden;
-      if (!strcmp(o, "rec") || (!strcmp(o, "send") && !grabando && !oido[0])) { oido[0] = 0; aviso[0] = 0; grabando = true; cambia(ESCUCHA); manda("rec"); }
-      else if (!strcmp(o, "cancel")) { grabando = false; cambia(REPRODUCTOR); manda("cancel"); }
-      else if (!strcmp(o, "send")) { grabando = false; manda("send"); }
-      else manda("%s", o);
-    }
-    if (oprimido >= 0) { oprimido = -1; sucio = true; }
   }
-  antes = hay;
 }
 
 // ---- secuencias de la capibara (cuadro, milisegundos)
@@ -225,6 +246,8 @@ void setup() {
   chipsInicia();
   hayPantalla = pantallaInicia(); hayMicro = microInicia();
   secuencias();
+  dedos = xQueueCreate(16, sizeof(Dedo));
+  xTaskCreatePinnedToCore(tareaToque, "toque", 4096, nullptr, 4, nullptr, 0);
   xTaskCreatePinnedToCore(tareaMicro, "micro", 6144, nullptr, 3, nullptr, 0);
   ultimoUso = millis();
 }

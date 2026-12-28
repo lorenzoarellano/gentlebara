@@ -7,7 +7,7 @@
 
 Uso:  uv run puente/gentlebara.py            (Ctrl+C para cerrar)
       --puerto /dev/cu.usbmodemXXXX          si hay más de una placa
-      --consola                              acepta órdenes de prueba: "foto a.png", "Z x y [x2]"
+      --consola                              acepta órdenes de prueba: "foto a.png", "Z x y [x2] [ms]"
 """
 import argparse, base64, json, os, queue, struct, subprocess, sys, threading, time, zlib
 from multiprocessing.connection import Client
@@ -86,7 +86,7 @@ class Puente:
     def __init__(self, s):
         self.s, self.m, self.cola = s, Musica(), queue.Queue()
         self.oido = None; self.oyendo = self.enviar = self.pausada = False
-        self.vol = None; self.titulo = None; self.fin = queue.Queue(); self.fotos = {}; self.foto = None; self.vivo = True
+        self.vol = None; self.titulo = None; self.fin = queue.Queue(); self.fotos = {}; self.foto = None; self.vivo = True; self.ya = False
         threading.Thread(target=self._lee, daemon=True).start()
 
     def manda(self, l): self.s.write((l + "\n").encode())
@@ -115,6 +115,8 @@ class Puente:
             if ARGS.consola: di("placa:", o)
             return
         di("placa:", o)
+        if o.startswith("toque"): return
+        self.ya = True                                   # refresca la placa de inmediato
         if o in ("toggle", "next"):
             if self.m.pide(o) is None:
                 self.manda("T Un momento…\tabriendo gentle-stream"); r = ctl("start")
@@ -184,7 +186,8 @@ class Puente:
                 else: self.manda("E No pude crear esa música")
             if self.vol is not None: v, self.vol = self.vol, None; self.m.pide("set_volume", volume=v / 100)
             t = time.monotonic()
-            if t < prox: continue
+            if t < prox and not self.ya: continue
+            self.ya = False
             e = self.m.pide("state", bands=BARRAS)
             if e:
                 est = e["now"]["style"]; toca = e["playing"]
