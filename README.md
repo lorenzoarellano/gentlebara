@@ -14,7 +14,7 @@ y maneja [gentle-stream](https://github.com/Gentleman-Programming), el reproduct
 | En la pantalla | Qué hace |
 |---|---|
 | Botón central | Reproduce o pausa. En pausa, la capibara se duerme |
-| Flecha | Siguiente pieza |
+| Flecha | Otra pieza del mismo estilo (no gasta tokens) |
 | Deslizar sobre la capibara | Volumen |
 | Micrófono | Dicta qué música quieres; ✓ la crea, ✕ cancela |
 

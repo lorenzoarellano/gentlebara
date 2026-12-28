@@ -24,7 +24,8 @@ bool toqueLee(int &x, int &y) {
   uint8_t b[5];
   if (!lee(0x15, 2, b, 5) || (b[0] & 15) == 0 || (b[0] & 15) > 2) return false;
   x = (b[1] & 15) << 8 | b[2]; y = (b[3] & 15) << 8 | b[4];
-  return x < 368 && y < 448;
+  x = min(x, 367); y = min(y, 447);                         // en la orilla puede pasarse un poco
+  return true;
 }
 // ES8311: reloj de 4.096 MHz (16 kHz x 256), 16 bits, solo micrófono. Secuencia del controlador de Espressif.
 bool microInicia() {
