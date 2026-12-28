@@ -1,0 +1,49 @@
+# Gentlebara
+
+Una capibara de escritorio que controla la música de tu Mac. Vive en una
+[Waveshare ESP32-S3-Touch-AMOLED-1.8 **V2**](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.8)
+y maneja [gentle-stream](https://github.com/Gentleman-Programming), el reproductor de Gentle Shell.
+
+> Proyecto independiente, no oficial, compatible con Gentle Shell.
+
+## Usarlo
+
+1. Conecta la placa por USB.
+2. En la Mac: `uv run puente/gentlebara.py` (Ctrl+C para cerrar).
+
+| En la pantalla | Qué hace |
+|---|---|
+| Botón central | Reproduce o pausa. En pausa, la capibara se duerme |
+| Flecha | Siguiente pieza |
+| Deslizar sobre la capibara | Volumen |
+| Micrófono | Dicta qué música quieres; ✓ la crea, ✕ cancela |
+
+Mientras dictas, la música se pausa sola. La voz se transcribe **en tu Mac**, sin internet.
+Al tocar ✓, el texto va al modelo que tengas configurado en Gentle Shell y **gasta tokens**.
+
+Requisitos: macOS 26, Xcode (compila el oído la primera vez), [uv](https://docs.astral.sh/uv/) y gentle-stream.
+
+## Cómo está hecho
+
+    placa (toques, voz)  --USB-->  puente (Python)  -->  gentle-stream
+    placa (dibujo)       <--USB--  estado y espectro <--
+
+- `placa/` programa del ESP32-S3. Cargar: `cd placa && pio run -t upload`
+- `puente/gentlebara.py` une todo; `puente/oido.swift` transcribe
+- `arte/` logo, poses y letra; `herramientas/hacer_arte.py` los convierte en `placa/src/arte.bin`
+- `maqueta/` el diseño original (sus imágenes viven en el artifact)
+- `respaldo/` copia de fábrica de la placa: **solo local, nunca se sube** (puede traer contraseñas de Wi-Fi)
+
+Mensajes por USB, uno por línea. A la placa: `S` estado y espectro, `T` título, `H` texto oído, `F` fin de voz,
+`C` componiendo, `D` listo, `E` error; de prueba: `P` captura, `Z x y [x2]` toque simulado, `?` saludo.
+De la placa: `toggle`, `next`, `vol N`, `rec`, `cancel`, `send` y `A` (voz en base64, 16 kHz).
+
+El puente usa el socket interno de gentle-stream porque es rápido; una actualización podría cambiarlo.
+
+## Volver al programa original
+
+`herramientas/restaurar_placa.sh`
+
+## Derechos
+
+La capibara y el logo son de The Capibara: no se pueden reutilizar. La letra Figtree usa licencia OFL (`arte/fuentes/OFL.txt`).

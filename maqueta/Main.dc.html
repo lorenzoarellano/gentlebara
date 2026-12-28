@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Capi DJ en la placa</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;600;700&display=swap">
+<style>
+body{margin:0}
+
+</style>
+</helmet>
+<div style="width: 1000px; height: 720px; box-sizing: border-box; padding: 60px 64px; display: flex; align-items: center; gap: 72px; background: #2A1523; color: #F6EFF3; font-family: Figtree, sans-serif">
+<div style="position: relative; flex: none; width: 482px; height: 580px; border-radius: 112px; background: #121013; box-shadow: 0 34px 60px rgba(0,0,0,.45), inset 0 0 0 3px #3b343b, inset 0 0 0 12px #0a090b">
+<div aria-hidden="true" style="position: absolute; right: -9px; top: 158px; width: 10px; height: 66px; border-radius: 0 6px 6px 0; background: #3b343b"></div>
+<div aria-hidden="true" style="position: absolute; right: -9px; top: 356px; width: 10px; height: 66px; border-radius: 0 6px 6px 0; background: #3b343b"></div>
+<div style="position: absolute; left: 57px; top: 66px; width: 368px; height: 448px"><dc-import name="Pantalla" accent="{{ accent }}" hint-size="368px,448px"></dc-import></div>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 22px">
+<h1 style="margin: 0 0 6px; font-size: 52px; line-height: 54px; font-weight: 700">Capi DJ</h1>
+<div><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 700">Micrófono</h2><p style="margin: 4px 0 0; font-size: 17px; line-height: 25px; color: #D7A0B8">Dices qué música quieres, revisas el texto y confirmas.</p></div>
+<div><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 700">Botón central</h2><p style="margin: 4px 0 0; font-size: 17px; line-height: 25px; color: #D7A0B8">Reproduce o pausa. En pausa, la capibara se duerme.</p></div>
+<div><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 700">Flecha</h2><p style="margin: 4px 0 0; font-size: 17px; line-height: 25px; color: #D7A0B8">Pasa a la siguiente pieza.</p></div>
+<div><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 700">Desliza sobre la capibara</h2><p style="margin: 4px 0 0; font-size: 17px; line-height: 25px; color: #D7A0B8">Sube o baja el volumen.</p></div>
+<p style="margin: 6px 0 0; font-size: 15px; line-height: 22px; color: #C3AAB7">Maqueta: el dictado, las canciones y el espectro son simulados.</p>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent": {"editor": "color", "default": "#F095C8", "options": ["#F095C8", "#17BEBB", "#E0C27A"]}, "$preview": {"width": 1000, "height": 720}}'>
+class Component extends DCLogic {
+renderVals() { return { accent: this.props.accent ?? '#F095C8' }; }
+}
+</script>
+</body>
+</html>

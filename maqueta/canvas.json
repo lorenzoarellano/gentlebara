@@ -1,0 +1,75 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-28T23:04:59Z"
+ },
+ "title": "Capi DJ para ESP32",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1000,
+   "h": 720,
+   "title": "Capi DJ en la placa",
+   "is_interactive": true
+  },
+  "Pantalla.dc.html": {
+   "x": 0,
+   "y": 840,
+   "w": 368,
+   "h": 448,
+   "title": "Reproductor",
+   "is_interactive": true,
+   "radius": 52
+  },
+  "Escuchando.dc.html": {
+   "x": 448,
+   "y": 840,
+   "w": 368,
+   "h": 448,
+   "title": "Dictado",
+   "is_interactive": true,
+   "radius": 52
+  },
+  "Componiendo.dc.html": {
+   "x": 896,
+   "y": 840,
+   "w": 368,
+   "h": 448,
+   "title": "Componiendo",
+   "is_interactive": true,
+   "radius": 52
+  },
+  "EnPausa.dc.html": {
+   "x": 1344,
+   "y": 840,
+   "w": 368,
+   "h": 448,
+   "title": "En pausa",
+   "is_interactive": true,
+   "radius": 52
+  },
+  "Capibara.dc.html": {
+   "x": 1080,
+   "y": 0,
+   "w": 368,
+   "h": 240,
+   "title": "Capibara"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Pantalla.dc.html",
+  "Escuchando.dc.html",
+  "Componiendo.dc.html",
+  "EnPausa.dc.html",
+  "Capibara.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}

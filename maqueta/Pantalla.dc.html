@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Reproductor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;600;700&display=swap">
+<style>
+body{margin:0}
+button:focus-visible{outline:3px solid #F6EFF3;outline-offset:3px}
+.dot{animation:dot .7s ease-in-out infinite alternate}.d2{animation-delay:.2s}.d3{animation-delay:.4s}
+@keyframes dot{from{opacity:.3}to{opacity:1}}
+@media (prefers-reduced-motion: reduce){.dot{animation:none}}
+</style>
+</helmet>
+<div style="position: relative; width: 368px; height: 448px; overflow: hidden; border-radius: 52px; background: #000000; color: #F6EFF3; font-family: Figtree, sans-serif; user-select: none">
+<div aria-hidden="true" style="position: absolute; left: 0; top: 40px; width: 368px; height: 200px; display: flex; align-items: flex-end; gap: 6px; padding: 0 28px; box-sizing: border-box; pointer-events: none">
+<sc-for list="{{ bars }}" as="b" hint-placeholder-count="20"><div style="flex: 1 1 0; height: {{ b.h }}px; border-radius: 6px 6px 0 0; background: {{ accent }}; opacity: {{ b.o }}"></div></sc-for>
+</div>
+<div aria-hidden="true" style="position: absolute; left: 24px; top: 240px; width: 320px; height: 6px; border-radius: 3px; background: #F4F4F4"></div>
+<button aria-label="Capibara. Desliza a los lados o usa las flechas para cambiar el volumen" onPointerDown="{{ dragStart }}" onPointerMove="{{ dragMove }}" onPointerUp="{{ dragEnd }}" onPointerCancel="{{ dragEnd }}" onKeyDown="{{ volKey }}" style="position: absolute; left: 0; top: 0; width: 368px; height: 240px; padding: 0; border: 0; background: transparent; cursor: ew-resize; touch-action: none">
+<dc-import name="Capibara" mood="{{ mood }}" accent="{{ accent }}" fondo="transparent" hint-size="368px,240px"></dc-import>
+</button>
+<sc-if value="{{ showVol }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="position: absolute; left: 54px; top: 20px; width: 260px; height: 64px; box-sizing: border-box; padding: 0 20px; border-radius: 32px; background: #1A0D15; border: 1px solid #563040; display: flex; align-items: center; gap: 14px">
+<div style="flex: 1; height: 12px; border-radius: 6px; background: #3A2230; overflow: hidden"><div style="width: {{ vol }}%; height: 12px; background: {{ accent }}"></div></div>
+<div style="font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums">{{ vol }} %</div>
+</div>
+</sc-if>
+<sc-if value="{{ isPlayer }}" hint-placeholder-val="{{ true }}">
+<div style="position: absolute; left: 24px; right: 24px; top: 254px; text-align: center">
+<div style="font-size: 30px; line-height: 36px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ song.name }}</div>
+<div style="font-size: 22px; line-height: 30px; font-weight: 500; color: #C3AAB7">{{ song.info }}</div>
+</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 18px; display: flex; align-items: center; justify-content: center; gap: 20px">
+<button onClick="{{ listen }}" aria-label="Dictar qué música quieres" style="box-sizing: border-box; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: none; width: 84px; height: 84px; background: #2A1523; color: {{ accent }}"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5"/><path d="M5 11.5a7 7 0 0 0 14 0M12 18.5v3"/></svg></button>
+<button onClick="{{ toggle }}" aria-label="{{ playLabel }}" style="box-sizing: border-box; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: none; width: 98px; height: 98px; background: {{ accent }}; color: #1A0D15">
+<svg width="44" height="44" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="{{ playIcon }}"/></svg></button>
+<button onClick="{{ next }}" aria-label="Siguiente pieza" style="box-sizing: border-box; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: none; width: 84px; height: 84px; background: #2A1523; color: #F6EFF3"><svg width="38" height="38" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 4.6c0-.9 1-1.4 1.7-.9l9.3 7.1a1.5 1.5 0 0 1 0 2.4l-9.300 7.100c-.7.5-1.700 0-1.700-.9ZM17.500 4h2.500v16h-2.500Z"/></svg></button>
+</div>
+</sc-if>
+<sc-if value="{{ isListening }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; left: 24px; right: 24px; top: 252px; text-align: center">
+<div style="font-size: 22px; line-height: 28px; font-weight: 600; color: {{ accent }}">Te escucho</div>
+<div style="font-size: 28px; line-height: 32px; font-weight: 600; height: 64px; overflow: hidden">{{ heardText }}</div>
+</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 16px; display: flex; align-items: center; justify-content: center; gap: 44px">
+<button onClick="{{ cancel }}" aria-label="Cancelar dictado" style="box-sizing: border-box; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: none; width: 84px; height: 84px; background: #2A1523; color: #F6EFF3"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+<button onClick="{{ send }}" aria-label="Crear esta música" style="box-sizing: border-box; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; flex: none; width: 84px; height: 84px; background: {{ accent }}; color: #1A0D15"><svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg></button>
+</div>
+</sc-if>
+<sc-if value="{{ isComposing }}" hint-placeholder-val="{{ false }}">
+<div role="status" style="position: absolute; left: 24px; right: 24px; top: 262px; text-align: center">
+<div style="font-size: 32px; line-height: 40px; font-weight: 700">Componiendo</div>
+<div style="margin-top: 6px; font-size: 24px; line-height: 30px; font-weight: 500; color: #C3AAB7">{{ quoted }}</div>
+<div aria-hidden="true" style="margin-top: 24px; display: flex; justify-content: center; gap: 14px"><div class="dot" style="width: 16px; height: 16px; border-radius: 50%; background: {{ accent }}"></div><div class="dot d2" style="width: 16px; height: 16px; border-radius: 50%; background: {{ accent }}"></div><div class="dot d3" style="width: 16px; height: 16px; border-radius: 50%; background: {{ accent }}"></div></div>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"screen": {"editor": "enum", "options": ["reproductor", "escuchando", "componiendo", "pausa"], "default": "reproductor"}, "accent": {"editor": "color", "default": "#F095C8", "options": ["#F095C8", "#17BEBB", "#E0C27A"]}, "$preview": {"width": 368, "height": 448}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+this.songs = [
+{ name: 'Polvo en la Sierra', info: 'cumbia · 104 bpm', say: 'corrido de la sierra' },
+{ name: 'Café con Lluvia', info: 'lo-fi · 72 bpm', say: 'noche lluviosa en un café' },
+{ name: 'Compila y Baila', info: 'synthwave · 118 bpm', say: 'energía para programar' },
+{ name: 'Vapor de Medianoche', info: 'jazz · 88 bpm', say: 'jazz suave para relajarme' }
+];
+const start = props.screen ?? 'reproductor';
+this.state = { screen: start === 'pausa' ? 'reproductor' : start, playing: start !== 'pausa', vol: 35, showVol: false, i: 0, want: 1, words: 99, t: 3 };
+}
+componentDidMount() {
+this.mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+this.clock = setInterval(() => { if (!this.mq.matches) this.setState({ t: this.state.t + 0.1 }); }, 100);
+}
+componentWillUnmount() { clearInterval(this.clock); clearInterval(this.typing); clearTimeout(this.wait); clearTimeout(this.hide); }
+setVol(v) {
+clearTimeout(this.hide);
+this.setState({ vol: Math.max(0, Math.min(100, Math.round(v))), showVol: true });
+this.hide = setTimeout(() => this.setState({ showVol: false }), 1200);
+}
+renderVals() {
+const s = this.state, listening = s.screen === 'escuchando', composing = s.screen === 'componiendo';
+const say = this.songs[s.want].say, heard = say.split(' ').slice(0, s.words).join(' ');
+const live = listening || s.playing;
+const bars = Array.from({ length: 20 }, (_, i) => {
+const x = i / 20, a = 0.5 + 0.5 * Math.sin(s.t * 3.1 - x * 7), b = 0.5 + 0.5 * Math.sin(s.t * (5 + (i * 7 % 5)) + i * 2.3);
+const mid = listening ? Math.sin(Math.PI * x) : 0.8;
+const level = live ? (0.2 + 0.45 * a + 0.35 * b) * mid : 0.08 + 0.05 * Math.sin(s.t + i * 0.6);
+return { h: Math.round(8 + level * 165), o: (0.6 + 0.4 * level).toFixed(2) };
+});
+return {
+accent: this.props.accent ?? '#F095C8', bars, vol: s.vol, showVol: s.showVol, song: this.songs[s.i],
+isPlayer: s.screen === 'reproductor', isListening: listening, isComposing: composing,
+mood: listening ? 'escucha' : composing ? 'compone' : s.playing ? 'baila' : 'duerme',
+heardText: heard || '…', quoted: '“' + say + '”',
+playLabel: s.playing ? 'Pausar' : 'Reproducir',
+playIcon: s.playing ? 'M6 4h4.500v16H6ZM13.500 4H18v16h-4.500Z' : 'M7 4.300c0-1 1.100-1.600 1.900-1l11 7.700a1.200 1.200 0 0 1 0 2l-11 7.700c-.8.6-1.900 0-1.900-1Z',
+toggle: () => this.setState({ playing: !s.playing }),
+next: () => this.setState({ i: (s.i + 1) % this.songs.length, playing: true }),
+listen: () => {
+clearInterval(this.typing);
+this.setState({ screen: 'escuchando', want: (s.i + 1) % this.songs.length, words: 0 });
+this.typing = setInterval(() => { if (this.state.words > 6) clearInterval(this.typing); else this.setState({ words: this.state.words + 1 }); }, 420);
+},
+cancel: () => { clearInterval(this.typing); this.setState({ screen: 'reproductor' }); },
+send: () => {
+clearInterval(this.typing); clearTimeout(this.wait);
+this.setState({ screen: 'componiendo', words: 99 });
+this.wait = setTimeout(() => this.setState({ screen: 'reproductor', i: this.state.want, playing: true }), 2800);
+},
+dragStart: (e) => { this.drag = { x: e.clientX, v: s.vol, on: false }; try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {} },
+dragMove: (e) => { if (!this.drag) return; const d = e.clientX - this.drag.x; if (this.drag.on || Math.abs(d) > 8) { this.drag.on = true; this.setVol(this.drag.v + d / 2.5); } },
+dragEnd: () => { this.drag = null; },
+volKey: (e) => { const d = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5 }[e.key]; if (d) { e.preventDefault(); this.setVol(s.vol + d); } }
+};
+}
+}
+</script>
+</body>
+</html>
