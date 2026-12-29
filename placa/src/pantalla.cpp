@@ -159,10 +159,11 @@ void borde(float giro, float brillo, int hasta) {
 }
 void enviaBordeAbajo() { envia(CORTE, CORTE, true); }
 static void entregaOrillas() {
+  const int desde = max(CORTE, (int)aY);                // solo lo que no se acaba de mandar: arriba de ahí ya se pinta el cuadro siguiente
   for (int x : {0, AN - FAJA}) {
-    zona(x, x + FAJA, CORTE, ESQ);
-    for (int y = CORTE; y < ESQ; y++) memcpy(puente + (y - CORTE) * FAJA, fil(y) + x, FAJA * 2);
-    pixeles(puente, (ESQ - CORTE) * FAJA * 2); digitalWrite(CS, HIGH);
+    zona(x, x + FAJA, desde, ESQ);
+    for (int y = desde; y < ESQ; y++) memcpy(puente + (y - desde) * FAJA, fil(y) + x, FAJA * 2);
+    pixeles(puente, (ESQ - desde) * FAJA * 2); digitalWrite(CS, HIGH);
   }
   entrega(ESQ, AL);
 }
