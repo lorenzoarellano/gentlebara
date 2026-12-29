@@ -8,9 +8,10 @@
 Uso:  uv run puente/gentlebara.py            (Ctrl+C para cerrar)
       --puerto /dev/cu.usbmodemXXXX          si hay más de una placa
       --calibrar                             vuelve a ajustar el toque
+      --diario RUTA                          escribe un registro sin lo que dictas (lo usa herramientas/arranque.sh)
       --consola                              acepta órdenes de prueba: "foto a.png", "Z x y [x2] [ms] [y2]"
 """
-import argparse, base64, json, os, queue, struct, subprocess, sys, threading, time, zlib
+import argparse, base64, fcntl, json, logging, logging.handlers, os, queue, signal, struct, subprocess, sys, threading, time, zlib
 from multiprocessing.connection import Client
 from pathlib import Path
 
@@ -25,7 +26,15 @@ CORRE = (Path(os.environ["XDG_RUNTIME_DIR"]) / "gentle-stream" if os.environ.get
          else Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "gentle-stream" / "run")
 BARRAS = 20
 HISTORIAL = AQUI.parent / "datos/canciones.json"   # estilos completos: volver a ponerlos no gasta tokens
-di = lambda *a: print(time.strftime("%H:%M:%S"), *a, flush=True)
+LIBRO = None                                      # registro del arranque automático, máximo 1 MB
+
+
+def di(*a):
+    if LIBRO: LIBRO.info(" ".join(map(str, a)))
+    else: print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def dicho(s): return "(texto omitido)" if LIBRO else s
 
 
 def ctl(*a, espera=20):
@@ -147,7 +156,7 @@ class Puente:
         if o.startswith(("fps", "hola")):
             if ARGS.consola: di("placa:", o)
             return
-        di("placa:", o)
+        if not (LIBRO and o.startswith("toque")): di("placa:", o)
         if o.startswith(("toque", "calibra")): return
         self.ya = True                                   # refresca la placa de inmediato
         if o == "lista": self.listar = True; return
@@ -218,7 +227,7 @@ class Puente:
                 self.sigue(); no = MANADA.puede(para)
                 if no: return self.manda("E " + no)
                 self.manda("B 1 " + corta(texto, 350)); return MANADA.envia(para, texto)
-            di("pidiendo música:", texto); self.manda("C " + corta(texto, 240)); self.sigue()
+            di("pidiendo música:", dicho(texto)); self.manda("C " + corta(texto, 240)); self.sigue()
             threading.Thread(target=lambda: self.fin.put(ctl("mood", texto, espera=150)), daemon=True).start()
 
     # ---- foto de la pantalla en PNG
@@ -289,7 +298,7 @@ class Puente:
                 else: self.manda(l)
             self.dictado()
             while not self.fin.empty():
-                r = self.fin.get(); di("respuesta:", json.dumps(r, ensure_ascii=False)[:200])
+                r = self.fin.get(); di("respuesta:", dicho(json.dumps(r, ensure_ascii=False)[:200]) if r.get("ok") else r.get("error"))
                 if r.get("ok"): self.m.pide("play"); self.manda("D")
                 else: self.manda("E No pude crear esa música")
             if (t := time.monotonic()) > man: man = t + .5; self.manada(t)
@@ -313,8 +322,20 @@ def busca(fijo):
     return fijo or next((p.device for p in list_ports.comports() if p.vid == 0x303A), None)
 
 
-ap = argparse.ArgumentParser(description="Puente de Gentlebara"); ap.add_argument("--puerto"); ap.add_argument("--consola", action="store_true"); ap.add_argument("--calibrar", action="store_true")
+ap = argparse.ArgumentParser(description="Puente de Gentlebara"); ap.add_argument("--puerto"); ap.add_argument("--consola", action="store_true"); ap.add_argument("--calibrar", action="store_true"); ap.add_argument("--diario")
 ARGS = ap.parse_args()
+if ARGS.diario:
+    h = logging.handlers.RotatingFileHandler(ARGS.diario, maxBytes=500_000, backupCount=1, encoding="utf-8")
+    h.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S")); LIBRO = logging.getLogger("puente"); LIBRO.addHandler(h); LIBRO.setLevel(logging.INFO)
+def termina(*_): raise KeyboardInterrupt
+signal.signal(signal.SIGTERM, termina)
+(AQUI.parent / "datos").mkdir(exist_ok=True); candado = open(AQUI.parent / "datos/puente.lock", "w")      # un solo puente a la vez
+try: fcntl.flock(candado, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    if not LIBRO: sys.exit("El puente ya está abierto. Si es el del arranque automático: herramientas/arranque.sh estado")
+    di("hay otro puente abierto; espero a que cierre")
+    try: fcntl.flock(candado, fcntl.LOCK_EX)
+    except KeyboardInterrupt: sys.exit(0)
 consola = None; MANADA = Manada(di); CUENTAS = Cuentas(MANADA)
 if ARGS.consola:
     consola = queue.Queue(); threading.Thread(target=lambda: [consola.put(l.rstrip("\n")) for l in sys.stdin], daemon=True).start()

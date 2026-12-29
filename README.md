@@ -9,7 +9,11 @@ y maneja [gentle-stream](https://github.com/Gentleman-Programming), el reproduct
 ## Usarlo
 
 1. Conecta la placa por USB.
-2. En la Mac: `uv run puente/gentlebara.py` (Ctrl+C para cerrar).
+2. En la Mac, una sola vez: `herramientas/arranque.sh instalar`. El puente se abre al iniciar sesión y vuelve solo si falla.
+
+`arranque.sh estado` muestra cómo va, `reiniciar` lo reabre (úsalo tras cambiar el código) y `quitar` lo desinstala.
+Si mueves la carpeta del proyecto, instálalo otra vez. Para cargar un programa a la placa o calibrarla, quítalo primero, porque ocupa el puerto.
+El registro está en `~/Library/Logs/Gentlebara` y no guarda lo que dictas. Para abrirlo a mano: `uv run puente/gentlebara.py`.
 
 | En la pantalla | Qué hace |
 |---|---|

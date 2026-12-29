@@ -40,6 +40,7 @@ class Manada:
             try:                                                 # `list` falla si no hay servidor y nunca lo arranca
                 if subprocess.run([SERVIDOR, "list", "--json"], capture_output=True, timeout=10).returncode == 0: self._sigue()
             except (OSError, subprocess.TimeoutExpired): pass
+            except Exception as e: self.di("manada:", type(e).__name__, e)      # un dato raro no la deja muerta
             self.vivo, self.pregunta = False, None
             if self.charla and self.charla["paso"] != "pausa": self._fin("E", "Se cortó con Gentle Shell")
             if time.monotonic() - self.oido > 6: self.agentes = None      # un corte breve no borra la manada
@@ -146,22 +147,28 @@ class Manada:
 
     def _cuida(self):
         while True:
-            time.sleep(.1); c, t = self.charla, time.monotonic()
-            if self.vivo and t - self.latido > 10:               # señal de vida: a los 45 s de silencio el servidor cuelga
-                self.latido = t
-                with self.cerrojo:
-                    try: self.p.stdin.write(b"\n"); self.p.stdin.flush()
-                    except (OSError, AttributeError, ValueError): pass
-            if c and c["paso"] == "pausa" and t > c["sale"]:
-                c["paso"], c["sale"] = "entra", t + 30
-                if not self._di(type="attach", session=c["id"]): self._fin("E", "No hay conexión con Gentle Shell")
-            elif c and c["paso"] in ("entra", "manda") and t > c["sale"]: self._fin("E", "El agente no contestó, revisa la app")
-            elif c and c["paso"] == "espera" and t > c["sale"]: self._fin("3", "Sigue trabajando. Míralo en la app")
-            if self.pregunta and t > self.pregunta[1]: self._suelta()
-            if self.vivo and not c and not self.pregunta and t > self.prox:      # límites del plan: cada 5 minutos
-                libre = next((s["id"] for s in self.agentes or [] if not s.get("hibernated") and s.get("state") in ("idle", "working")), None)
-                self.prox = t + (300 if libre else 15)
-                if libre: self.pregunta = (libre, t + 25); self._di(type="attach", session=libre)
+            try: self._vuelta()
+            except Exception as e: self.di("manada:", type(e).__name__, e); time.sleep(1)
+
+    def _vuelta(self):
+        time.sleep(.1); c, t = self.charla, time.monotonic()
+        if self.vivo and t - self.latido > 10:               # señal de vida: a los 45 s de silencio el servidor cuelga
+            self.latido = t
+            with self.cerrojo:
+                try: self.p.stdin.write(b"\n"); self.p.stdin.flush()
+                except (OSError, AttributeError, ValueError): pass
+        if c and c["paso"] == "pausa" and t > c["sale"]:
+            c["paso"], c["sale"] = "entra", t + 30
+            if not self._di(type="attach", session=c["id"]): self._fin("E", "No hay conexión con Gentle Shell")
+        elif c and c["paso"] in ("entra", "manda") and t > c["sale"]: self._fin("E", "El agente no contestó, revisa la app")
+        elif c and c["paso"] == "espera" and t > c["sale"]: self._fin("3", "Sigue trabajando. Míralo en la app")
+        if self.pregunta and t > self.pregunta[1]: self._suelta()
+        if self.vivo and not c and not self.pregunta and t > self.prox:      # límites del plan: cada 5 minutos
+            # solo con uso reciente (o la primera vez): conectarse a uno inactivo no lo dejaría dormir
+            util = lambda s: s.get("state") == "working" or (s.get("state") == "idle" and (not self.plan or time.time() - s.get("since", 0) / 1000 < 600))
+            libre = next((s["id"] for s in self.agentes or [] if not s.get("hibernated") and util(s)), None)
+            self.prox = t + (300 if libre else 15)
+            if libre: self.pregunta = (libre, t + 25); self._di(type="attach", session=libre)
 
     def _charla(self, m):
         c = self.charla
