@@ -58,8 +58,8 @@ static void nadie(uint32_t ms, uint16_t c) {
   textoCentrado(F22, "Desliza a la derecha", 382, c);
 }
 void manadaDibuja(uint32_t ms, float dt) {
-  limpia(0, AL); textoCentrado(F28, "La manada", 18, CREMA);
-  if (nAg <= 0) return nadie(ms, TINTE[1]);
+  limpia(0, AL); char ti[24] = "La manada"; if (nAg > 1) snprintf(ti, sizeof ti, "Agente %d de %d", sel + 1, nAg);
+  textoCentrado(F28, ti, 18, CREMA); if (nAg <= 0) return nadie(ms, TINTE[1]);
   pos += (sel - pos) * min(1.f, dt * 11); const int q = ms / 95;
   for (int lado = 1; lado >= 0; lado--) for (int i = 0; i < nAg; i++) {       // el del centro queda encima
     float d = i - pos; if (fabsf(d) > 2.3f || (fabsf(d) < .5f) == (lado == 1)) continue;
@@ -74,7 +74,7 @@ void manadaDibuja(uint32_t ms, float dt) {
     int x = 180 + (i - (n - 1) / 2.f) * 92, e = est(a.crias[i]); tira(*C[e], (q / 2 + i * 2) % 6, x, 426, false);
     if (e == 2) punto(x + 26, 358 + 3 * sinf(ms * .006f), 6, ACENTO, 1);
   }
-  if (n) rectangulo(60, 424, 248, 5, 3, CREMA); else textoDosLineas(F22, a.est == 'n' ? "Toca la tarjeta para contestarle" : "Toca la tarjeta para hablarle", 366, 28, SUAVE, 260);
+  if (n) rectangulo(60, 424, 248, 5, 3, CREMA); else textoDosLineas(F22, a.est == 'n' ? "Toca la tarjeta para contestarle" : nAg > 1 ? "Toca la tarjeta para hablarle o desliza para ver otro" : "Toca la tarjeta para hablarle", 366, 28, SUAVE, 290);
 }
 void radioDibuja(uint32_t ms, float voz, const char *oido, const char *aviso) {
   const uint16_t c = TINTE[2]; const float t = ms / 1000.f; const int q = ms / 90 % 12; const bool on = radio == R_HABLA; limpia(0, AL);

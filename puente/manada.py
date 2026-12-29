@@ -26,7 +26,7 @@ class Manada:
     def __init__(self, di):
         self.di, self.agentes, self.vivo = di, None, False
         self.p, self.cerrojo, self.avisos = None, threading.Lock(), queue.Queue()
-        self.vistos, self.crias, self.charla, self.plan, self.pregunta, self.prox = {}, {}, None, None, None, 0; self.contestada = None
+        self.vistos, self.crias, self.charla, self.plan, self.pregunta, self.prox = {}, {}, None, None, None, 0; self.contestada = None; self.oido = self.latido = 0
         threading.Thread(target=self._corre, daemon=True).start()
         threading.Thread(target=self._cuida, daemon=True).start()
 
@@ -40,15 +40,17 @@ class Manada:
             try:                                                 # `list` falla si no hay servidor y nunca lo arranca
                 if subprocess.run([SERVIDOR, "list", "--json"], capture_output=True, timeout=10).returncode == 0: self._sigue()
             except (OSError, subprocess.TimeoutExpired): pass
-            self.vivo, self.agentes, self.pregunta = False, None, None
-            if self.charla: self._fin("E", "Se cortó con Gentle Shell")
-            time.sleep(5)
+            self.vivo, self.pregunta = False, None
+            if self.charla and self.charla["paso"] != "pausa": self._fin("E", "Se cortó con Gentle Shell")
+            if time.monotonic() - self.oido > 6: self.agentes = None      # un corte breve no borra la manada
+            time.sleep(1 if self.agentes is not None else 4)
 
     def _sigue(self):
         self.p = subprocess.Popen([SERVIDOR, "stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         try:
             self._di(type="hello", version=1)
             for l in self.p.stdout:
+                self.oido = time.monotonic()
                 if not l.strip(): continue
                 try: m = json.loads(l)
                 except ValueError: continue
@@ -145,6 +147,11 @@ class Manada:
     def _cuida(self):
         while True:
             time.sleep(.1); c, t = self.charla, time.monotonic()
+            if self.vivo and t - self.latido > 10:               # señal de vida: a los 45 s de silencio el servidor cuelga
+                self.latido = t
+                with self.cerrojo:
+                    try: self.p.stdin.write(b"\n"); self.p.stdin.flush()
+                    except (OSError, AttributeError, ValueError): pass
             if c and c["paso"] == "pausa" and t > c["sale"]:
                 c["paso"], c["sale"] = "entra", t + 30
                 if not self._di(type="attach", session=c["id"]): self._fin("E", "No hay conexión con Gentle Shell")

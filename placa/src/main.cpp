@@ -194,6 +194,7 @@ static void toque() {
     } else if (g == LADO && modo == PLANETA) { if (vale) planetaArrastra(x); }
     else if (g == LADO && vale && abs(dx) > 55) {
       if (dx < 0 && modo == REPRODUCTOR && conectado) { vale = false; rollo = impulso = 0; entra = 1; cambia(LISTA); manda("lista"); }
+      else if (dx < 0 && modo == MANADA && nAg > 1) { vale = false; sel = (sel + 1) % nAg; }   // el siguiente, en círculo
       else if (dx > 0 && modo == LISTA) { vale = false; cambia(REPRODUCTOR); }
       else if (dx > 0 && (modo == REPRODUCTOR || modo >= PRONTO)) { vale = false; viaja(modo == PREGUNTA || (modo == RADIO && porManada) ? MANADA : PLANETA); }
     }
@@ -355,7 +356,7 @@ static void pantallaPlaneta(uint32_t ms, float dt) {
   static char ant[300]; char a1[100], a3[64], junto[300]; const int nec = agentesCuenta('n'), tr = agentesCuenta('t'), fa = agentesCuenta('x');
   if (nAg < 0) strcpy(a1, "Abre Gentle Shell"); else if (!nAg) strcpy(a1, "Nadie por aquí");
   else if (nec) { int i = 0; while (ag[i].est != 'n') i++; snprintf(a1, sizeof a1, "%s te necesita", nec > 1 ? "Más de uno" : ag[i].nombre); }
-  else if (fa) strcpy(a1, "Algo falló"); else if (tr) snprintf(a1, sizeof a1, "%d trabajando", tr); else strcpy(a1, "Todos descansan");
+  else if (fa) strcpy(a1, "Algo falló"); else if (tr) snprintf(a1, sizeof a1, "%d de %d trabajando", tr, nAg); else snprintf(a1, sizeof a1, nAg > 1 ? "%d agentes listos" : "1 agente listo", nAg);
   if (gastoHoy[0]) snprintf(a3, sizeof a3, "%s hoy · %s", gastoHoy, tokensHoy); else strcpy(a3, "Haciendo cuentas");
   Mundo m{tocando, bpm, nivel, {"", a1, radio == R_RESPONDE ? "Tienes una respuesta" : radio == R_ESPERA ? "Esperando respuesta" : "Háblales a tus agentes", a3, "Aquí va tu próxima idea"}, usoMax, nec > 0};
   m.estado[0] = !conectado ? "Esperando a tu Mac" : tocando ? titulo : "En pausa";
