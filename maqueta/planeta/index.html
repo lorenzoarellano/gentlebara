@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Planeta Gentlebara</title>
+<meta name="claude:search" content="Prototipo interactivo del menú principal de Gentlebara para una pantalla táctil pequeña. Un planeta gira al deslizar y una capibara blanca y negra brinca entre herramientas: reproductor de música, manada de agentes y walkie-talkie. Fondo ciruela oscuro con acentos rosa, ámbar y menta.">
+<style>
+@font-face{font-family:Figtree;src:url(Figtree.ttf);font-weight:300 900}
+:root{color-scheme:dark;--ink:#F6EFF3;--dim:#CDB4C2;--c:#F095C8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#2B1424;color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+main{min-height:100vh;max-width:1080px;margin:auto;padding:28px 20px;display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:28px 56px;align-items:center}
+.placa{background:#120A10;border-radius:62px;padding:16px;width:min(100%,400px);margin:auto;box-shadow:0 24px 60px #0008}
+canvas{display:block;width:100%;aspect-ratio:368/448;border-radius:50px;touch-action:none;cursor:grab;background:#000}
+canvas:focus-visible{outline:3px solid var(--c);outline-offset:4px}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.05;margin:0 0 12px;font-weight:800;text-wrap:balance}
+p{margin:0 0 20px;max-width:46ch;color:var(--dim)}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 18px;margin:0 0 24px}dt{font-weight:700}dd{margin:0;color:var(--dim)}
+.b{display:flex;flex-wrap:wrap;gap:10px}
+button{font:600 16px Figtree,system-ui,sans-serif;min-height:46px;padding:0 20px;border:0;border-radius:23px;background:#4A2540;color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--c);color:#1A0D15}button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+small{display:block;margin-top:18px;color:var(--dim);font-size:14px}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr);padding-top:16px}h1{font-size:32px}}
+</style></head><body>
+<main>
+<div class="placa"><canvas id="c" width="736" height="896" tabindex="0" aria-label="Pantalla de la placa: desliza para girar el planeta y toca para entrar"></canvas></div>
+<section>
+<h1>Tu menú es un planeta</h1>
+<p>Cada herramienta es un lugar. Gira el mundo y tu capibara llega brincando, con su cría detrás.</p>
+<dl><dt>Desliza a los lados</dt><dd>gira el planeta</dd><dt>Toca</dt><dd>entra a la herramienta</dd><dt>Desliza a la derecha</dt><dd>regresa, cuando estás dentro</dd></dl>
+<div class="b"><button id="aviso" aria-pressed="false">Un agente te necesita</button><button id="musica" aria-pressed="true">Música sonando</button><button id="volver">Volver al planeta</button></div>
+<small>Los agentes y mensajes son de ejemplo. Con teclado: flechas, Enter y Escape.</small>
+</section>
+</main>
+<script>{
+const $=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d'),W=368,H=448,T=Math.PI*2,CREMA='#F6EFF3',DIM='#B9A2AF';
+const quieto=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const S={};'lista trabaja te_necesita te_escucha habla termino duerme cria_lista cria_sigue cria_trabaja cria_duerme'.split(' ').forEach(n=>{S[n]=new Image;S[n].src=n+'.webp'});
+const TOOLS=[
+ {n:'Reproductor',c:'#F095C8',d:()=>musica?'Suena Koto bajo la lluvia':'En pausa'},
+ {n:'La manada',c:'#F2B86D',d:()=>aviso?'Backend te necesita':'2 trabajando, 1 descansa'},
+ {n:'Walkie-talkie',c:'#B4E7C7',d:()=>'Habla con tus agentes'},
+ {n:'Algo está creciendo',c:'#C39BE8',d:()=>'Aquí va tu próxima idea'}];
+const N=TOOLS.length,R=300,CY=292+R;
+let pos=0,meta=0,vel=0,aviso=false,musica=true,dentro=-1,iris=1,va=null,hop=0,mira=1,t=0,ult=0,sel=1,habla=0,dicho=0,barras=Array(16).fill(.2),color=[240,149,200];
+const mod=(a,n)=>((a%n)+n)%n,hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)),rgba=(c,a=1)=>`rgba(${c.map(Math.round)},${a})`;
+const cuadro=(v=10)=>Math.floor(t*v)%12;
+function spr(n,x,y,w,i=cuadro(),flip=1,rot=0){const m=S[n];if(!m.naturalWidth)return;const h=w*1.08;g.save();g.translate(x,y);g.rotate(rot);g.scale(flip,1);g.drawImage(m,i*200,0,200,216,-w*.42,-h,w,h);g.restore()}
+function txt(s,y,tam,peso,c,x=W/2,al='center',max=300){g.font=`${peso} ${tam}px Figtree`;g.fillStyle=c;g.textAlign=al;g.fillText(s,x,y,max)}
+function linea(c,w,f){g.strokeStyle=c;g.lineWidth=w;g.lineCap=g.lineJoin='round';g.beginPath();f();g.stroke()}
+const caja=(x,y,w,h,r,c)=>{g.fillStyle=c;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()};
+// ---- lugares del planeta: trazo blanco grueso, como el logo
+const LUGAR=[
+ c=>{for(let i=0;i<7;i++){const h=22+barras[i+3]*92;caja(-49+i*15,-h,10,h+3,5,i%3==1?CREMA:c)}},
+ c=>{g.translate(-14,0);g.scale(.88,.88);[[-34,'cria_trabaja',5],[22,aviso?'cria_lista':'cria_duerme',2]].forEach(([x,n,o])=>spr(n,x,3,92,(cuadro()+o)%12));
+   linea(CREMA,5,()=>{g.moveTo(58,2);g.lineTo(58,-112)});g.fillStyle=c;g.beginPath();const o=Math.sin(t*4)*4;g.moveTo(58,-112);g.quadraticCurveTo(78,-118+o,96,-104+o);g.lineTo(96,-78+o);g.quadraticCurveTo(78,-90+o,58,-82);g.fill()},
+ c=>{linea(CREMA,6,()=>{g.moveTo(-26,0);g.lineTo(0,-104);g.lineTo(26,0);g.moveTo(-17,-34);g.lineTo(13,-52);g.moveTo(17,-34);g.lineTo(-13,-52)});
+   g.fillStyle=c;g.beginPath();g.arc(0,-108,9,0,T);g.fill();for(let i=0;i<3;i++){const f=(t*.7+i/3)%1;g.globalAlpha=1-f;for(const s of[0,Math.PI])linea(c,4,()=>g.arc(0,-108,16+f*36,s-.65,s+.65));g.globalAlpha=1}},
+ c=>{const o=Math.sin(t*2)*4,k=1+.05*Math.sin(t*3);linea(CREMA,6,()=>{g.moveTo(0,2);g.quadraticCurveTo(-3,-34,o,-62*k)});g.fillStyle=c;
+   for(const s of[-1,1]){g.beginPath();g.moveTo(o,-60*k);g.quadraticCurveTo(o+s*10,-100*k,o+s*44,-92*k);g.quadraticCurveTo(o+s*40,-58*k,o,-60*k);g.fill()}
+   for(let i=0;i<4;i++){const f=(t*.35+i/4)%1;g.globalAlpha=Math.sin(f*Math.PI);g.beginPath();g.arc(Math.sin(i*9+f*3)*42,-30-f*105,3.2,0,T);g.fill()}g.globalAlpha=1}];
+const ESTR=[...Array(46)].map((_,i)=>[mod(i*137.5,W),mod(i*71.3,270),.7+(i%4)*.5,i]);
+function cielo(){
+  const e=musica?barras[3]*.25:0,q=g.createRadialGradient(W/2,300,20,W/2,300,310);
+  q.addColorStop(0,rgba(color,.42+e));q.addColorStop(.5,rgba(color,.13));q.addColorStop(1,rgba(color,0));g.fillStyle='#000';g.fillRect(0,0,W,H);g.fillStyle=q;g.fillRect(0,0,W,H);
+  g.fillStyle=CREMA;for(const[x,y,r,i]of ESTR){g.globalAlpha=.25+.55*Math.abs(Math.sin(t*.8+i));g.beginPath();g.arc(mod(x-pos*46*r,W),y,r,0,T);g.fill()}g.globalAlpha=1}
+function planeta(){
+  cielo();const giro=-pos*T/4;g.save();g.translate(W/2,CY);
+  // pelitos del logo como pasto: hacen visible el giro
+  g.fillStyle=CREMA;for(let i=0;i<72;i++){const a=giro+i/72*T,s=Math.atan2(Math.sin(a),Math.cos(a));if(Math.abs(s)>.75)continue;const h=6+(i*7%5)*2.6;if(i%6>3)continue;g.save();g.rotate(s);g.beginPath();g.moveTo(-4,-R+2);g.quadraticCurveTo(1,-R-h*.5,5+(i%3)*2,-R-h);g.quadraticCurveTo(5,-R-h*.4,5,-R+2);g.fill();g.restore()}
+  for(let i=0;i<N;i++){let a=giro+i*T/4;a=Math.atan2(Math.sin(a),Math.cos(a))+.235;if(Math.abs(a)>1)continue;g.save();g.rotate(a);g.translate(0,-R);LUGAR[i](TOOLS[i].c);g.restore()}
+  g.fillStyle='#000';g.beginPath();g.arc(0,0,R,0,T);g.fill();
+  const q=g.createRadialGradient(0,0,R-150,0,0,R);q.addColorStop(0,rgba(color,0));q.addColorStop(1,rgba(color,.2));g.fillStyle=q;g.fill();linea(CREMA,6,()=>g.arc(0,0,R,0,T));g.restore();
+  const mv=Math.min(1,Math.abs(vel)*1.6),b=f=>-Math.abs(Math.sin(hop+f))*22*mv;
+  const en=(a)=>[W/2+Math.sin(a)*R,CY-Math.cos(a)*R];let[x,y]=en(-.52);spr(mv>.1?'cria_sigue':'cria_lista',x+6,y+2+b(-.9),84,mv>.1?2:cuadro(),mira,-.4*.5);
+  [x,y]=en(-.225);spr(aviso&&mv<.1?'te_necesita':musica||mv>.1?'lista':'duerme',x,y+3+b(0),158,cuadro(),aviso&&mv<.1?1:mira,-.1+mv*.08*mira);
+  const i=mod(Math.round(pos),N),f=Math.abs(pos-Math.round(pos)),k=Math.max(0,1-f*2.6);
+  g.globalAlpha=k;txt(TOOLS[i].n,358+f*24,34,700,CREMA);txt(TOOLS[i].d(),388+f*24,19,500,rgba(color));g.globalAlpha=1;
+  for(let j=0;j<N;j++){const d=Math.abs(mod(pos-j+N/2,N)-N/2),w=8+Math.max(0,1-d)*18;caja(W/2-46+j*28-w/2+4,411,w,7,4,d<.5?rgba(color):'#5A4652')}
+  if(aviso&&i!==1){const lado=mod(1-Math.round(pos),N)<=2?1:-1,p=.6+.4*Math.sin(t*6),X=W/2+lado*146;g.globalAlpha=p;linea('#F2B86D',7,()=>{g.moveTo(X-lado*6,346);g.lineTo(X+lado*6,360);g.lineTo(X-lado*6,374)});g.globalAlpha=1}}
+// ---- dentro de cada herramienta
+const DENTRO=[
+ ()=>{for(let i=0;i<16;i++){const h=10+barras[i]*150;caja(36+i*19,238-h,10,h,5,'#A8628C')}spr(musica?'lista':'duerme',176,240,214);caja(24,238,320,6,3,CREMA);txt(musica?'Koto bajo la lluvia':'En pausa',278,28,600,CREMA);txt('ambient · 72 bpm',304,19,500,DIM);
+   for(const[x,r,c]of[[116,50,'#2A1523'],[248,56,'#F095C8']]){g.fillStyle=c;g.beginPath();g.arc(x,376,r,0,T);g.fill()}
+   caja(107,352,18,30,9,'#F095C8');linea('#F095C8',5,()=>{g.arc(116,373,18,.15,Math.PI-.15);g.moveTo(116,392);g.lineTo(116,400)});
+   if(musica){caja(231,354,12,44,3,'#1A0D15');caja(253,354,12,44,3,'#1A0D15')}else{g.fillStyle='#1A0D15';g.beginPath();g.moveTo(234,350);g.lineTo(272,376);g.lineTo(234,402);g.fill()}},
+ ()=>{const A=[['Diseño','trabaja','Rehace la portada'],['Backend',aviso?'te_necesita':'trabaja',aviso?'¿Puedo borrar la rama vieja?':'Corre 48 pruebas'],['Docs','duerme','Terminó hace 10 min']];
+   const X=[66,190,312],y=206;txt('La manada',52,26,700,CREMA);A.forEach((a,i)=>{g.globalAlpha=i===sel?1:.6;spr(a[1],X[i]-4,y,i===sel?144:112,(cuadro()+i*4)%12);g.globalAlpha=1});caja(20,y,328,6,3,CREMA);
+   const f=(t*.6)%1;for(let i=0;i<6;i++){const q=f-i*.025;if(q<0)continue;g.globalAlpha=(1-i/6);g.fillStyle='#F2B86D';g.beginPath();g.arc(X[0]+(X[1]-X[0])*q,y-122-Math.sin(q*Math.PI)*22,5-i*.6,0,T);g.fill()}g.globalAlpha=1;
+   caja(24,226,320,86,28,'#2C1B10');txt(A[sel][0],258,24,700,'#F2B86D');txt(A[sel][2],290,20,500,CREMA);
+   const s=[2,3,1][sel];for(let i=0;i<s;i++)spr(sel==2?'cria_duerme':i%2?'cria_trabaja':'cria_sigue',W/2+(i-(s-1)/2)*96-4,412,92,(cuadro()+i*5)%12);caja(74,412,220,5,3,CREMA)},
+ ()=>{const on=habla>0;for(let i=0;i<4;i++){const f=(t*(on?1.1:.35)+i/4)%1;g.globalAlpha=(1-f)*(on?.75:.3);linea('#B4E7C7',4,()=>g.arc(W/2,170,66+f*110,0,T))}g.globalAlpha=1;
+   spr(on?'te_escucha':dicho>0?'habla':'lista',176,262,214);caja(64,260,240,6,3,CREMA);txt('Para: Backend',52,20,600,'#B4E7C7');
+   txt(on?'Te escucho':dicho>0?'¡Va! Corro las pruebas':'Mantén el dedo y habla',300,on?28:25,700,CREMA);
+   for(let i=0;i<25;i++){const h=on?8+46*Math.abs(Math.sin(t*9+i*1.7)*Math.sin(i/24*Math.PI)):6;caja(W/2-122+i*10,362-h/2,5,h,3,on?'#B4E7C7':'#46604F')}
+   txt(on?'Suelta para enviar':dicho>0?'Mensaje enviado':'Se escucha solo en tu Mac',414,18,500,DIM)},
+ ()=>{g.save();g.translate(W/2,250);g.scale(1.7,1.7);LUGAR[3]('#C39BE8');g.restore();caja(84,250,200,6,3,CREMA);txt('Tierra fértil',308,30,700,CREMA);txt('Cada herramienta nueva',344,20,500,DIM);txt('nace como un lugar más.',370,20,500,DIM)}];
+function marco(){const q=g.createConicGradient(t*.35,W/2,H/2),p=['#F095C8','#F2B86D','#B4E7C7','#965CBE'];for(let i=0;i<5;i++)q.addColorStop(i/4,p[i%4]);g.globalAlpha=.75;g.strokeStyle=q;g.lineWidth=5;g.beginPath();g.roundRect(3,3,W-6,H-6,48);g.stroke();g.globalAlpha=1}
+const entra=i=>{if(va!==null||i===dentro)return;va=i;iris=1};
+function dibuja(ms){
+  const dt=Math.min(.05,(ms-ult)/1000||.016);ult=ms;t+=quieto?dt*.25:dt;
+  if(!toque||toque.g!=='gira'){const a=(meta-pos)*62-vel*11;vel+=a*dt;pos+=vel*dt}
+  hop+=Math.abs(vel)*dt*9;if(Math.abs(vel)>.15)mira=vel>0?1:-1;
+  if(Math.abs(vel)<.01&&Math.abs(meta-pos)<.002)mira=1;
+  const f=mod(pos,N),i=Math.floor(f),u=f-i,a=hex(TOOLS[i].c),b=hex(TOOLS[(i+1)%N].c);color=a.map((v,j)=>v+(b[j]-v)*u);
+  barras=barras.map((v,j)=>v+((musica?.18+.8*Math.abs(Math.sin(t*(2.1+j%5*.7)+j*1.9))*(1-j/26):.04)-v)*Math.min(1,dt*9));
+  if(habla)habla+=dt;if(dicho>0)dicho-=dt;
+  if(va!==null){iris-=dt*3.4;if(iris<=-1){iris=1;va=null}else if(iris<=0&&dentro!==va)dentro=va}
+  g.setTransform(2,0,0,2,0,0);g.fillStyle='#000';g.fillRect(0,0,W,H);
+  g.save();g.beginPath();g.roundRect(2,2,W-4,H-4,49);g.clip();const k=Math.abs(iris);if(va!==null){const x=W/2+(dentro<0?62:0),y=dentro<0?230:H/2,r=Math.pow(k,1.6)*400;g.beginPath();g.arc(x,y,r,0,T);g.save();g.clip();dentro<0?planeta():DENTRO[dentro]();g.restore();linea(rgba(color),7,()=>g.arc(x,y,r+3,0,T));g.restore()}else{dentro<0?planeta():DENTRO[dentro]();g.restore()}
+  marco();requestAnimationFrame(dibuja)}
+let toque=null;const xy=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height]};
+cv.onpointerdown=e=>{const[x,y]=xy(e);cv.setPointerCapture(e.pointerId);toque={x,y,p:pos,ux:x,ut:performance.now(),g:''};if(dentro===2){habla=.01;dicho=0}};
+cv.onpointermove=e=>{if(!toque)return;const[x]=xy(e),d=x-toque.x;if(!toque.g&&Math.abs(d)>12)toque.g='gira';if(dentro<0&&toque.g){const n=performance.now();pos=toque.p-d/210;vel=Math.max(-3,Math.min(3,vel*.6-.4*(x-toque.ux)/210/Math.max(.008,(n-toque.ut)/1000)));toque.ux=x;toque.ut=n}};
+cv.onpointerup=cv.onpointercancel=e=>{if(!toque)return;const[x,y]=xy(e),d=x-toque.x,q=toque;toque=null;
+  if(dentro===2&&habla){const h=habla;habla=0;if(d<=70&&h>.35)dicho=3}
+  if(dentro<0){if(q.g){const p=Math.round(pos+Math.max(-.6,Math.min(.6,vel*.22)));meta=Math.max(Math.round(q.p)-1,Math.min(Math.round(q.p)+1,p))}else entra(mod(Math.round(pos),N))}
+  else if(d>70)entra(-1);else if(!q.g){if(dentro===1&&y<215)sel=x<128?0:x<250?1:2;if(dentro===0&&y>310&&x>180)pon('musica',musica=!musica)}};
+cv.onkeydown=e=>{if(e.key==='ArrowRight'&&dentro<0)meta++;else if(e.key==='ArrowLeft'&&dentro<0)meta--;else if(e.key==='Enter'&&dentro<0)entra(mod(Math.round(meta),N));else if(e.key==='Escape')entra(-1);else return;e.preventDefault()};
+const pon=(i,v)=>$(i).setAttribute('aria-pressed',v);
+$('aviso').onclick=()=>pon('aviso',aviso=!aviso);$('musica').onclick=()=>pon('musica',musica=!musica);$('volver').onclick=()=>entra(-1);
+window.demo={estado:()=>({pos:+pos.toFixed(2),meta,dentro}),gira:n=>meta+=n,entra,habla:v=>{habla=v?.01:0;if(!v)dicho=3}};
+requestAnimationFrame(dibuja);
+}</script></body></html>
