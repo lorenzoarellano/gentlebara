@@ -171,7 +171,9 @@ void rectangulo(int x, int y, int w, int h, float r, uint16_t c, float alfa) {
   r = min(r, min(w, h) / 2.f);
   for (int j = 0; j < h; j++) {
     float dy = max(max(r - j - .5f, j + .5f - (h - r)), 0.f);
+    const int m = dy > 0 ? (int)ceilf(r) : 0; const bool ve = alfa >= 1 && y + j >= 0 && y + j < AL && x >= 0 && x + w <= AN;
     for (int i = 0; i < w; i++) {
+      if (ve && i == m && w - m > m) { uint16_t *f = fil(y + j) + x; const uint16_t v = vol(c); for (; i < w - m; i++) f[i] = v; if (i >= w) break; }   // el centro va de corrido
       float dx = max(max(r - i - .5f, i + .5f - (w - r)), 0.f), a = 1;
       if (dx > 0 && dy > 0) a = constrain(r - sqrtf(dx * dx + dy * dy) + .5f, 0.f, 1.f);
       pix(x + i, y + j, c, a * alfa);
@@ -325,15 +327,17 @@ void texto(const Fuente &f, const char *s, int x, int y, uint16_t c, int n) {
   while (s < fin) {
     auto l = letra(f, s, fin); if (!l) continue;
     const uint8_t *d = ARTE + l->pos; int paso = (l->w + 1) / 2;
-    for (int j = 0; j < l->h; j++) for (int i = 0; i < l->w; i++) {
-      int a = d[j * paso + i / 2] >> (i & 1 ? 4 : 0) & 15;
-      if (a) pix(x + l->x + i, y + l->y + j, c, a / 15.f);
+    for (int j = 0; j < l->h; j++) {
+      const int Y = y + l->y + j, X = x + l->x; if (Y < 0 || Y >= AL) continue;
+      uint16_t *p = fil(Y) + X; const uint8_t *q = d + j * paso;
+      for (int i = 0; i < l->w; i++) { int a = q[i / 2] >> (i & 1 ? 4 : 0) & 15; if (a && X + i >= 0 && X + i < AN) p[i] = vol(a == 15 ? c : mezcla(vol(p[i]), c, a * 32 / 15)); }
     }
     x += l->av;
   }
 }
-static int cabe(const Fuente &f, const char *s, int n, int maximo) {   // bytes que caben, sin partir una letra
-  while (n > 0 && anchoTexto(f, s, n) > maximo) { n--; while (n > 0 && (s[n] & 0xC0) == 0x80) n--; }
+static int cabe(const Fuente &f, const char *s, int n, int maximo) {   // cuántos bytes caben, de izquierda a derecha
+  const char *p = s, *fin = s + n; int w = 0;
+  while (p < fin) { const char *a = p; if (auto l = letra(f, p, fin)) w += l->av; if (w > maximo) return a - s; }
   return n;
 }
 static void linea(const Fuente &f, const char *s, int n, int y, uint16_t c, int maximo, bool puntos) {
@@ -354,4 +358,15 @@ void textoDosLineas(const Fuente &f, const char *s, int y, int salto, uint16_t c
 void textoCorto(const Fuente &f, const char *s, int x, int y, uint16_t c, int maximo) {
   if (anchoTexto(f, s) <= maximo) { texto(f, s, x, y, c); return; }
   String t = String(s).substring(0, cabe(f, s, strlen(s), maximo - anchoTexto(f, "…"))); t.trim(); t += "…"; texto(f, t.c_str(), x, y, c);
+}
+int textoLineas(const Fuente &f, const char *s, int y, int salto, uint16_t c, int maximo, int lineas, bool dibuja) {
+  int n = 0;
+  while (*s && n < lineas) {
+    int t = strlen(s), k = cabe(f, s, t, maximo), e = k;
+    if (k < t) { while (e > 0 && s[e] != ' ') e--; if (!e) e = k; }
+    if (!e) break;
+    if (dibuja) { if (n == lineas - 1 && k < t) { textoCentrado(f, s, y + n * salto, c, maximo); return lineas; } linea(f, s, e, y + n * salto, c, maximo, false); }
+    s += e; while (*s == ' ') s++; n++;
+  }
+  return n;
 }

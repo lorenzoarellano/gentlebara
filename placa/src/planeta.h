@@ -1,8 +1,8 @@
 // El menú principal: un planeta que gira; cada herramienta es un lugar.
 #pragma once
 #include "pantalla.h"
-constexpr int LUGARES = 4;                              // para sumar otro: súbelo y agrega su dibujo en lugar()
-struct Mundo { bool tocando; float bpm; const float *nivel; const char *estado[LUGARES]; };
+constexpr int LUGARES = 5;                              // para sumar otro: súbelo y agrega su dibujo en lugar()
+struct Mundo { bool tocando; float bpm; const float *nivel; const char *estado[LUGARES]; int uso; bool alerta; };   // uso: % del plan, -1 sin dato
 extern const char *const NOMBRE[LUGARES];
 extern const uint16_t TINTE[LUGARES];
 bool planetaInicia();

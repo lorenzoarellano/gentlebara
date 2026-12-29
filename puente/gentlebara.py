@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pyserial"]
 # ///
-"""Puente de Gentlebara: une la placa (USB) con gentle-stream y el dictado local de macOS.
+"""Puente de Gentlebara: une la placa (USB) con gentle-stream, tus agentes de Gentle Shell y el dictado local de macOS.
 
 Uso:  uv run puente/gentlebara.py            (Ctrl+C para cerrar)
       --puerto /dev/cu.usbmodemXXXX          si hay más de una placa
@@ -16,6 +16,8 @@ from pathlib import Path
 
 import serial
 from serial.tools import list_ports
+
+from manada import FALLO, NECESITA, TERMINO, Consumo, Manada
 
 AQUI = Path(__file__).resolve().parent
 BIN = os.environ.get("GENTLE_STREAM") or str(Path.home() / "Library/Application Support/gentle-shell-gpui/toolchain/music/bin/gentle-stream")
@@ -33,6 +35,18 @@ def ctl(*a, espera=20):
         return json.loads((r.stdout.strip() or r.stderr.strip()).splitlines()[-1])
     except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as e:
         return {"ok": False, "error": type(e).__name__}
+
+
+class Cuentas:
+    """Rehace las cuentas de tokens en su propio hilo, sin frenar la música."""
+    def __init__(self, manada):
+        self.l = []; c = Consumo(AQUI.parent / "datos/plan.json")
+        def vueltas():
+            while True:
+                try: self.l = c.lineas(manada.plan)
+                except Exception as e: di("consumo:", type(e).__name__, e)
+                time.sleep(10)
+        threading.Thread(target=vueltas, daemon=True).start()
 
 
 class Musica:
@@ -104,6 +118,7 @@ class Puente:
         self.s, self.m, self.cola = s, Musica(), queue.Queue()
         self.oido = None; self.oyendo = self.enviar = self.pausada = False
         self.vol = None; self.titulo = None; self.fin = queue.Queue(); self.fotos = {}; self.foto = None; self.vivo = True; self.ya = False; self.can = Canciones(); self.estilo = None; self.listar = True
+        self.para = None; self.antes = {}; self.sale = {}   # para: agente al que le hablas
         threading.Thread(target=self._lee, daemon=True).start()
 
     def manda(self, l): self.s.write((l + "\n").encode())
@@ -152,7 +167,21 @@ class Puente:
             if e and e.get("playing"): self.m.pide("pause"); self.pausada = True    # que no se cuele la música
             try: self.oido = Oido()
             except OSError: self.oido = None; self.sigue(); return self.manda("E Falta compilar el oído")
-            self.oyendo, self.enviar = True, False
+            self.para, self.oyendo, self.enviar = None, True, False
+        elif o.startswith("habla "):
+            i = o[6:].strip(); no = MANADA.puede(i)
+            if no: return self.manda("E " + no)
+            if self.oido: self.oido.mata()
+            e = self.m.pide("state")
+            if e and e.get("playing"): self.m.pide("pause"); self.pausada = True
+            try: self.oido = Oido()
+            except OSError: self.oido = None; self.sigue(); return self.manda("E Falta compilar el oído")
+            self.para, self.oyendo, self.enviar = i, True, False
+        elif o == "suelta" and self.oido and self.para: self.calla(); self.enviar = True
+        elif o == "anula":
+            if self.para and self.oido: self.oido.mata(); self.oido = None; self.oyendo = self.enviar = False; self.sigue()
+            elif MANADA.anula(): di("mensaje cancelado, no se envió")
+            self.para = None; self.manda("B 0")
         elif o == "cancel":
             if self.oido: self.oido.mata()
             self.oido = None; self.oyendo = self.enviar = False; self.sigue()
@@ -170,11 +199,18 @@ class Puente:
         if not o: return
         if o.nuevo: o.nuevo = False; self.manda("H " + corta(o.texto, 240))
         t = time.monotonic()
-        if self.oyendo and ((o.texto and t - o.cambio > 1.8) or (not o.texto and t - o.ini > 9) or t - o.ini > 25 or o.final): self.calla()
+        if self.para:                                    # walkie-talkie: tu dedo marca el final
+            if self.oyendo and (t - o.ini > 60 or o.final): self.calla()
+        elif self.oyendo and ((o.texto and t - o.cambio > 1.8) or (not o.texto and t - o.ini > 9) or t - o.ini > 25 or o.final): self.calla()
         if self.enviar and (o.final or t - o.cambio > 6 and t - o.ini > 6):
             self.oido, self.enviar = None, False
-            texto = " ".join(o.texto.split())[:200]
+            texto = " ".join(o.texto.split())[:800 if self.para else 200]
+            para, self.para = self.para, None
             if not texto: self.sigue(); return self.manda("E No te oí, intenta otra vez")
+            if para:
+                self.sigue(); no = MANADA.puede(para)
+                if no: return self.manda("E " + no)
+                self.manda("B 1 " + corta(texto, 350)); return MANADA.envia(para, texto)
             di("pidiendo música:", texto); self.manda("C " + corta(texto, 240)); self.sigue()
             threading.Thread(target=lambda: self.fin.put(ctl("mood", texto, espera=150)), daemon=True).start()
 
@@ -201,8 +237,27 @@ class Puente:
         for i, x in enumerate(self.can.l):
             self.manda(f"L {i} {int(self.can.clave(x) == self.can.clave(e))} {corta(x['name'], 78)}\t{corta(x['genre'], 30)} · {round(x['bpm'])} bpm")
 
+    def grupo(self, k, ls, t):
+        """Manda un bloque de líneas solo si cambió (o cada 10 s, por si la placa se reinició)."""
+        a = self.sale.get(k)
+        if ls and (not a or a[0] != ls or t - a[1] > 10):
+            for l in ls: self.manda(l)
+            self.sale[k] = (ls, t)
+
+    def manada(self, t):
+        l = MANADA.lista(); self.grupo("consumo", CUENTAS.l, t)
+        self.grupo("manada", ["G -1"] if l is None else [f"g {k} {e} {cr} {i} {corta(n, 60)}\t{corta(li, 44)}\t{corta(d, 150)}" for k, (i, e, cr, n, li, d) in enumerate(l)] + [f"G {len(l)}"], t)
+        for i, e, _, n, _, _ in l or []:                 # avisa solo cuando algo cambia
+            a, self.antes[i] = self.antes.get(i), e
+            if a and a != e and e in (NECESITA, TERMINO, FALLO) and not (MANADA.charla or t - self.antes.get("voz", -9) < 5):
+                self.manda({NECESITA: "X Te necesita: ", TERMINO: "X Terminó: ", FALLO: "X Falló: "}[e] + corta(n, 48))
+        while not MANADA.avisos.empty():
+            est, x = MANADA.avisos.get(); di("walkie-talkie:", {"2": "entregado", "3": "respuesta recibida", "E": x}[est])
+            if est == "3": self.antes["voz"] = t; self.manda("X Te respondieron en el walkie-talkie")
+            self.manda(f"E {x}" if est == "E" else f"B {est} {corta(x, 350)}")
+
     def corre(self, consola):
-        prox = tit = 0
+        prox = tit = man = 0
         while True:
             t = time.monotonic()
             try:
@@ -217,6 +272,7 @@ class Puente:
                 r = self.fin.get(); di("respuesta:", json.dumps(r, ensure_ascii=False)[:200])
                 if r.get("ok"): self.m.pide("play"); self.manda("D")
                 else: self.manda("E No pude crear esa música")
+            if (t := time.monotonic()) > man: man = t + .5; self.manada(t)
             if self.vol is not None: v, self.vol = self.vol, None; self.m.pide("set_volume", volume=v / 100)
             t = time.monotonic()
             if t < prox and not self.ya: continue
@@ -239,7 +295,7 @@ def busca(fijo):
 
 ap = argparse.ArgumentParser(description="Puente de Gentlebara"); ap.add_argument("--puerto"); ap.add_argument("--consola", action="store_true"); ap.add_argument("--calibrar", action="store_true")
 ARGS = ap.parse_args()
-consola = None
+consola = None; MANADA = Manada(di); CUENTAS = Cuentas(MANADA)
 if ARGS.consola:
     consola = queue.Queue(); threading.Thread(target=lambda: [consola.put(l.rstrip("\n")) for l in sys.stdin], daemon=True).start()
 if not (AQUI / "oido").exists():

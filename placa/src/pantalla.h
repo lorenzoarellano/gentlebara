@@ -32,5 +32,6 @@ int anchoTexto(const Fuente &f, const char *s, int n = -1);
 void texto(const Fuente &f, const char *s, int x, int y, uint16_t c, int n = -1);
 void textoCentrado(const Fuente &f, const char *s, int y, uint16_t c, int maximo = 320);   // corta con …
 void textoCorto(const Fuente &f, const char *s, int x, int y, uint16_t c, int maximo);   // a la izquierda, con …
+int textoLineas(const Fuente &f, const char *s, int y, int salto, uint16_t c, int maximo, int lineas, bool dibuja);   // cuántas ocupa
 void textoDosLineas(const Fuente &f, const char *s, int y, int salto, uint16_t c, int maximo = 320);
 uint16_t mezcla(uint16_t fondo, uint16_t c, int a);   // a: 0..32

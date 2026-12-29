@@ -2,9 +2,9 @@
 #include "planeta.h"
 #include <esp_heap_caps.h>
 constexpr float R = 300, CX = AN / 2.f, CY = 292 + R, CUARTO = TWO_PI / LUGARES;
-const char *const NOMBRE[LUGARES] = {"Reproductor", "La manada", "Walkie-talkie", "Algo está creciendo"};
-static const uint8_t RGB[LUGARES][3] = {{240, 149, 200}, {242, 184, 109}, {180, 231, 199}, {195, 155, 232}};
-const uint16_t TINTE[LUGARES] = {rgb(0xF095C8), rgb(0xF2B86D), rgb(0xB4E7C7), rgb(0xC39BE8)};
+const char *const NOMBRE[LUGARES] = {"Reproductor", "La manada", "Walkie-talkie", "Tu consumo", "Algo está creciendo"};
+static const uint8_t RGB[LUGARES][3] = {{240, 149, 200}, {242, 184, 109}, {180, 231, 199}, {143, 199, 242}, {195, 155, 232}};
+const uint16_t TINTE[LUGARES] = {rgb(0xF095C8), rgb(0xF2B86D), rgb(0xB4E7C7), rgb(0x8FC7F2), rgb(0xC39BE8)};
 static uint8_t *fondo; static float pos, meta, vel, brinco; static bool agarrado; static int x0, xAnt, mira = 1; static float p0; static uint32_t tAnt;
 
 // Fondo precalculado: 0-159 distancia al resplandor, 160-223 interior del planeta, 224-255 su orilla.
@@ -50,6 +50,12 @@ void lugar(int i, float x, float y, float ang, float e, const Mundo &m, uint32_t
     palo(40, -4, 40, -100, 5, CREMA); float px[12], py[12];
     for (int k = 0; k < 6; k++) { float u = k / 5.f, on = sinf(u * PI - t * 4) * 4 * u; px[k] = X(42 + u * 33, -101 + on); py[k] = Y(42 + u * 33, -101 + on); px[11 - k] = X(42 + u * 33, -74 + on); py[11 - k] = Y(42 + u * 33, -74 + on); }
     poligono(px, py, 12, co);
+    if (m.alerta) { float b = -118 - 5 * fabsf(sinf(t * 4)); palo(-22, b, -22, b - .1f, 32, AMBAR); palo(-22, b - 8, -22, b + 1, 4, CIRUELA); palo(-22, b + 8, -22, b + 8.1f, 4, CIRUELA); }
+  } else if (i == 3) {                                  // carátula: la aguja marca cuánto llevas de tu plan
+    float u = m.uso < 0 ? .5f + .4f * sinf(t) : constrain(m.uso / 100.f, 0.f, 1.f) + .015f * sinf(t * 5);
+    palo(-18, -3, 0, -40, 6, CREMA); palo(18, -3, 0, -40, 6, CREMA);
+    for (int k = 0; k < 9; k++) { float a = PI + k * PI / 9 + .05f, a2 = a + PI / 9 - .1f; palo(cosf(a) * 46, -52 + sinf(a) * 46, cosf(a2) * 46, -52 + sinf(a2) * 46, 11, k / 9.f < u ? co : rgb(0x3E5568)); }
+    float a = PI + u * PI; palo(0, -52, cosf(a) * 32, -52 + sinf(a) * 32, 5, CREMA); palo(0, -52, 0, -52.1f, 14, CREMA);
   } else if (i == 2) {
     palo(-26, -3, 0, -104, 6, CREMA); palo(26, -3, 0, -104, 6, CREMA); palo(-17, -34, 13, -52, 5, CREMA); palo(17, -34, -13, -52, 5, CREMA);
     palo(0, -108, 0, -108.1f, 18, co); ondas(X(0, -108), Y(0, -108), ang, e, t * .7f, co);
@@ -99,6 +105,6 @@ void planetaDibuja(const Mundo &m, uint32_t ms, bool todo) {
   textoCentrado(F30, NOMBRE[n], 334 + baja, mezcla(rgb(0x140C11), CREMA, k * 32)); textoCentrado(F22, m.estado[n], 370 + baja, mezcla(rgb(0x140C11), TINTE[n], k * 32), 290);
   for (int l = 0; l < LUGARES; l++) {
     float z = fabsf(mod(pos - l + LUGARES / 2.f, LUGARES) - LUGARES / 2.f), w = 8 + max(0.f, 1 - z) * 18;
-    rectangulo(CX - LUGARES * 14 + 14 + l * 28 - w / 2, 412, w, 7, 4, z < .5f ? TINTE[l] : rgb(0x5A4652));
+    rectangulo(CX - LUGARES * 14 + 14 + l * 28 - w / 2, 412, w, 7, 4, z < .5f ? TINTE[l] : l == 1 && m.alerta ? AMBAR : rgb(0x5A4652));
   }
 }

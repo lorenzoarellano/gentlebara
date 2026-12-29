@@ -102,13 +102,19 @@ def rle_color(im):
 
 
 cab.append("struct Tira{uint8_t w,h; int16_t ax,ay; const uint32_t*pos;};"); antes = len(blob)
-for nombre, ancho, giro, solo in (("lista", 158, 5.7, None), ("duerme", 158, 5.7, None), ("cria_lista", 84, 11, None), ("cria_sigue", 84, 11, [2]), ("cria_trabaja", 84, -10, None), ("cria_duerme", 84, -10, None)):
+TIRAS = [("lista", "lista", 158, 5.7, None), ("duerme", "duerme", 158, 5.7, None), ("cria_lista", "cria_lista", 84, 11, None), ("cria_sigue", "cria_sigue", 84, 11, [2]),
+         ("cria_trabaja", "cria_trabaja", 84, -10, None), ("cria_duerme", "cria_duerme", 84, -10, None)]
+POSES = ("lista", "trabaja", "te_necesita", "termino", "fallo", "duerme")            # mismo orden que ESTADOS en agentes.h
+TIRAS += [("g_" + p, p, 144, 0, None) for p in POSES] + [("m_" + p, p, 104, 0, range(0, 12, 2)) for p in POSES]
+TIRAS += [("c_" + p, "cria_" + p, 84, 0, range(0, 12, 2)) for p in ("lista", "trabaja", "termino", "fallo")]
+TIRAS += [("r_" + p, p, 200, 0, None) for p in ("lista", "te_escucha", "habla")]
+for sale, nombre, ancho, giro, solo in TIRAS:
     im = Image.open(ARTE / f"manada/{nombre}.png"); E = ancho / 250; cs = []
     for i in solo or range(12):
         c = Image.new("RGBA", (310, 310)); c.paste(im.crop((i * 250, 0, i * 250 + 250, 270)), (30, 10))
         cs.append(c.rotate(giro, Image.BICUBIC, center=(30 + 105, 280)).resize((round(310 * E), round(310 * E)), Image.LANCZOS))
     x0, y0, x1, y1 = np.array([c.getchannel("A").point(lambda v: 255 * (v > 12)).getbbox() for c in cs]).T
-    x0, y0, x1, y1 = int(x0.min()), int(y0.min()), int(x1.max()), int(y1.max()); n = "T_" + nombre.upper()
+    x0, y0, x1, y1 = int(x0.min()), int(y0.min()), int(x1.max()), int(y1.max()); n = "T_" + sale.upper()
     cab.append(f"static const uint32_t {n}_P[]={{{','.join(str(agrega(rle_color(c.crop((x0, y0, x1, y1))))) for c in cs)}}};\nstatic const Tira {n}{{{x1 - x0},{y1 - y0},{round(135 * E) - x0},{round(280 * E) - y0},{n}_P}};")
 print("manada", (len(blob) - antes) // 1024, "KB")
 
@@ -162,9 +168,9 @@ boton("B_SI", 100, ACENTO, TINTA, f'<path {T} stroke-width="3" d="M5 12.5l4.500 
 letras = [chr(c) for c in range(32, 127)] + [chr(c) for c in range(161, 256)] + list("–—‘’“”…·•")
 letras = sorted(set(letras), key=ord)
 cab.append("struct Letra{uint16_t u; uint8_t w,h; int8_t x,y; uint8_t av; uint32_t pos;}; struct Fuente{const Letra*l; uint16_t n; uint8_t asc;};")
-for nombre, tam, peso in (("F30", 30, 700), ("F22", 22, 500), ("F28", 28, 600)):
+for nombre, tam, peso in (("F30", 30, 700), ("F22", 22, 500), ("F28", 28, 600), ("F56", 56, 700)):
     f = fuente(tam, peso); asc, _ = f.getmetrics(); filas = []
-    for c in letras:
+    for c in (letras if tam < 50 else sorted("0123456789$.,% kM—")):
         x0, y0, x1, y1 = f.getbbox(c); w, h = max(0, x1 - x0), max(0, y1 - y0); p = 0
         if w and h:
             im = Image.new("L", (w, h)); ImageDraw.Draw(im).text((-x0, -y0), c, font=f, fill=255)

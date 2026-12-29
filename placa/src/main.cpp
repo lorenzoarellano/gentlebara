@@ -6,14 +6,16 @@
 #include "chips.h"
 #include "pantalla.h"
 #include "planeta.h"
+#include "agentes.h"
 
-enum Modo { REPRODUCTOR, ESCUCHA, COMPONE, LISTA, CALIBRA, PLANETA, PRONTO };
+enum Modo { REPRODUCTOR, ESCUCHA, COMPONE, LISTA, CALIBRA, PLANETA, PRONTO, MANADA, RADIO, GASTO };
+static const Modo PUERTA[LUGARES] = {REPRODUCTOR, MANADA, RADIO, GASTO, PRONTO};   // adónde lleva cada lugar
 static Modo modo = PLANETA;
 static bool conectado, tocando, sucio = true; static int oprimido = -1;
 static int volumen = 35; static float bpm = 90;
-static char titulo[128] = "Gentlebara", info[96] = "", oido[256] = "", aviso[96] = "";
+static char titulo[128] = "Gentlebara", info[96] = "", oido[256] = "", aviso[96] = "", alerta[96] = "";
 static float meta[20], nivel[20];
-static uint32_t ultimoMac, inicioModo, inicioAnim, volHasta, avisoHasta, ultimoUso;
+static uint32_t ultimoMac, inicioModo, inicioAnim, volHasta, avisoHasta, alertaHasta, ultimoUso;
 static volatile bool grabando; static volatile float nivelVoz;
 static SemaphoreHandle_t puerto;
 
@@ -21,7 +23,7 @@ static void manda(const char *f, ...) {
   char b[160]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a);
   xSemaphoreTake(puerto, portMAX_DELAY); Serial.println(b); xSemaphoreGive(puerto);
 }
-static void cambia(Modo m) { if (m != modo) { modo = m; oprimido = -1; inicioModo = inicioAnim = millis(); } sucio = true; }
+static void cambia(Modo m) { if (m != modo) { if (m == MANADA) agentesEntra(); if (m == GASTO) gastoToca(24, 0); modo = m; oprimido = -1; inicioModo = inicioAnim = millis(); } sucio = true; }
 
 // ---- viaje entre el planeta y las herramientas: el iris se cierra sobre una y se abre en la otra
 static int destino = -1, cual_ = 0; static float cierre = 1; static uint16_t tinteViaje = ACENTO;
@@ -86,7 +88,9 @@ static void mensaje(char *l) {
   } else if (l[0] == 'T') {
     char *tab = strchr(r, '\t'); if (!tab) return;
     *tab = 0; copia(titulo, sizeof titulo, r); copia(info, sizeof info, tab + 1);
-  } else if (l[0] == 'N') { nLista = 0; actual = -1; sucio = true; }
+  } else if (agentesMensaje(l[0], r)) sucio = true;
+  else if (l[0] == 'X') { strlcpy(alerta, r, sizeof alerta); alertaHasta = millis() + 6000; ultimoUso = millis(); }   // aviso breve arriba
+  else if (l[0] == 'N') { nLista = 0; actual = -1; sucio = true; }
   else if (l[0] == 'L') {                              // L i esActual nombre<tab>detalle
     int i, a, k = 0; if (sscanf(r, "%d %d %n", &i, &a, &k) < 2 || i < 0 || i >= MAXL) return;
     char *tab = strchr(r + k, '\t'); if (!tab) return;
@@ -96,7 +100,7 @@ static void mensaje(char *l) {
   else if (l[0] == 'F') grabando = false;              // la Mac ya oyó el final de la frase
   else if (l[0] == 'C') { copia(oido, sizeof oido, r); grabando = false; cambia(COMPONE); }
   else if (l[0] == 'D') { grabando = false; if (modo == ESCUCHA || modo == COMPONE) cambia(REPRODUCTOR); }
-  else if (l[0] == 'E') { copia(aviso, sizeof aviso, r); avisoHasta = millis() + 4500; grabando = false; if (modo == ESCUCHA || modo == COMPONE || modo == LISTA) cambia(REPRODUCTOR); sucio = true; }
+  else if (l[0] == 'E') { copia(aviso, sizeof aviso, r); avisoHasta = millis() + 4500; grabando = false; if (modo == RADIO) radio = R_LISTO; if (modo == ESCUCHA || modo == COMPONE || modo == LISTA) cambia(REPRODUCTOR); sucio = true; }
 }
 static void leeMac() {
   static char l[400]; static int n;
@@ -104,7 +108,7 @@ static void leeMac() {
     char c = Serial.read();
     if (c == '\n') { l[n] = 0; if (n) mensaje(l); n = 0; } else if (c != '\r' && n < (int)sizeof l - 1) l[n++] = c;
   }
-  if (conectado && millis() - ultimoMac > 2500) { conectado = tocando = grabando = false; memset(meta, 0, sizeof meta); if (modo == ESCUCHA || modo == COMPONE) cambia(REPRODUCTOR); sucio = true; }
+  if (conectado && millis() - ultimoMac > 2500) { conectado = tocando = grabando = false; memset(meta, 0, sizeof meta); nAg = -1; radio = R_LISTO; if (modo == ESCUCHA || modo == COMPONE) cambia(REPRODUCTOR); sucio = true; }
 }
 
 // ---- micrófono: 40 ms por mensaje, en base64
@@ -159,11 +163,16 @@ static void ejecuta(const char *o) {
   else manda("%s", o);
 }
 static float fondoLista() { return max(0, nLista * FILA - (AL - CAB - 24)); }
+static bool porManada;                                  // entraste al walkie-talkie desde La manada
 static void toque() {
   enum Gesto { NADA, VOLUMEN, LADO, RUEDA };    // VOLUMEN sirve igual en el planeta
   static bool abajo, vale; static Gesto g; static int x0, y0, v0, yAnt; static float r0; static uint32_t marca, tAnt; Dedo d;
   auto mueve = [&](int x, int y) {
     int dx = x - x0, dy = y - y0;
+    if (modo == RADIO && radio == R_HABLA) {             // hablando: solo un movimiento amplio cancela
+      if (max(abs(dx), abs(dy)) > 90) { radio = R_LISTO; grabando = false; vale = abajo = false; manda("anula"); strlcpy(aviso, "Cancelado", sizeof aviso); avisoHasta = millis() + 1500; }
+      return;
+    }
     if (g == NADA && max(abs(dx), abs(dy)) > 18) {       // ya no es un toque: es un gesto
       if (oprimido >= 0) { oprimido = -1; sucio = true; }
       if (abs(dx) > abs(dy)) g = LADO;
@@ -177,11 +186,11 @@ static void toque() {
       rollo = r0 - dy; float m = fondoLista(); if (rollo < 0) rollo /= 3; else if (rollo > m) rollo = m + (rollo - m) / 3;
       uint32_t h = millis(); if (h > tAnt) { impulso = .6f * impulso + .4f * (yAnt - y) * 1000.f / (h - tAnt); tAnt = h; yAnt = y; }
       sucio = true;
-    } else if (g == LADO && modo == PLANETA) planetaArrastra(x);
+    } else if (g == LADO && modo == PLANETA) { if (vale) planetaArrastra(x); }
     else if (g == LADO && vale && abs(dx) > 55) {
       if (dx < 0 && modo == REPRODUCTOR && conectado) { vale = false; rollo = impulso = 0; entra = 1; cambia(LISTA); manda("lista"); }
       else if (dx > 0 && modo == LISTA) { vale = false; cambia(REPRODUCTOR); }
-      else if (dx > 0 && (modo == REPRODUCTOR || modo == PRONTO)) { vale = false; viaja(PLANETA); }
+      else if (dx > 0 && (modo == REPRODUCTOR || modo >= PRONTO)) { vale = false; viaja(modo == RADIO && porManada ? MANADA : PLANETA); }
     }
   };
   while (xQueueReceive(dedos, &d, 0)) {
@@ -191,11 +200,23 @@ static void toque() {
       if (abajo && (oprimido = cual(d.x, d.y)) >= 0) { marca = millis(); sucio = true; }
     } else {
       if (modo == CALIBRA) calibra(d.x, d.y);
+      else if (abajo && modo == RADIO && radio == R_HABLA) {
+        grabando = false; abajo = false;
+        if (d.ms < 750) { radio = R_LISTO; manda("anula"); strlcpy(aviso, "Mantén el dedo mientras hablas", sizeof aviso); avisoHasta = millis() + 2500; }   // fue un toque
+        else { radio = R_PROCESA; manda("suelta"); }
+      }
       else if (abajo) {
         mueve(d.x, d.y);
         if (modo == PLANETA) {
-          if (g == LADO) planetaSuelta(); else if (g == NADA) { cual_ = planetaActual(); manda("lugar %d", cual_); viaja(cual_ == 0 ? REPRODUCTOR : PRONTO); }
-        } else if (g == NADA && oprimido >= 0) ejecuta((modo == ESCUCHA ? DICTA : JUGAR)[oprimido].orden);
+          if (g == LADO) planetaSuelta(); else if (!vale) {} else if (g == NADA) { cual_ = planetaActual(); manda("lugar %d", cual_); porManada = false; viaja(PUERTA[cual_]); }
+        } else if (g == NADA && modo == MANADA) { if (manadaToca(d.x, d.y)) { cual_ = 2; porManada = true; if (radio == R_RESPONDE) radio = R_LISTO; viaja(RADIO); } }
+        else if (g == NADA && modo == GASTO) gastoToca(d.x, d.y);
+        else if (g == NADA && modo == RADIO) {
+          if (radio == R_CONFIRMA) { manda("anula"); radio = R_LISTO; strlcpy(aviso, "Cancelado, no se envió", sizeof aviso); avisoHasta = millis() + 2000; }
+          else if (radio == R_RESPONDE) radio = R_LISTO;
+          else if (radio == R_LISTO && d.y < 70 && nAg > 1) sel = (sel + 1) % nAg;
+        }
+        else if (g == NADA && oprimido >= 0) ejecuta((modo == ESCUCHA ? DICTA : JUGAR)[oprimido].orden);
         else if (g == NADA && modo == LISTA && d.y >= CAB) {
           int i = (d.y - CAB + rollo) / FILA;
           if (i >= 0 && i < nLista) { actual = i; manda("pon %d", i); strlcpy(aviso, "Cambiando…", sizeof aviso); avisoHasta = millis() + 1500; cambia(REPRODUCTOR); }
@@ -206,6 +227,9 @@ static void toque() {
   }
   if (oprimido >= 0 && !abajo && millis() - marca > 110) { oprimido = -1; sucio = true; }
   if (abajo) { ultimoUso = millis(); mueve(dedoX, dedoY); }
+  if (abajo && modo == RADIO && g == NADA && (radio == R_LISTO || radio == R_RESPONDE) && y0 >= 70 && conectado && nAg > 0 && millis() - tAnt > 260) {   // dedo quieto: a hablar
+    radio = R_HABLA; oido[0] = aviso[0] = 0; strlcpy(para, ag[sel].nombre, sizeof para); grabando = true; manda("habla %s", ag[sel].id);
+  }
 }
 
 // ---- secuencias de la capibara (cuadro, milisegundos)
@@ -245,7 +269,7 @@ static void vuela(const Masc &m, const Clave *r, float t, float x, float y, uint
 static uint32_t usEnvio, usCuadro, cuadroN;
 static void marco(uint32_t ms, float dt, int hasta = AL) {
   static float giro, pulso; float n = 0; for (float v : nivel) n = max(n, v);
-  if (modo == ESCUCHA) n = nivelVoz;
+  if (modo == ESCUCHA || (modo == RADIO && radio == R_HABLA)) n = nivelVoz;
   pulso += ((tocando || modo != REPRODUCTOR ? .62f + .38f * n : .42f + .08f * sinf(ms * .0015f)) - pulso) * min(1.f, dt * 8);
   giro -= dt * (tocando ? bpm / 1500 : .02f); giro -= floorf(giro);
   borde(giro, pulso, hasta);
@@ -260,6 +284,9 @@ static void niveles(uint32_t ms, float dt) {
   }
 }
 static void pastilla() {
+  if (alerta[0] && (int32_t)(alertaHasta - millis()) > 0) {
+    rectangulo(24, 22, 320, 58, 29, AMBAR); rectangulo(26, 24, 316, 54, 27, CIRUELA); punto(52, 51, 7 + 2 * sinf(millis() * .008f), AMBAR, 1); textoCorto(F22, alerta, 72, 38, CREMA, 254); return;
+  }
   if ((int32_t)(volHasta - millis()) <= 0) return;
   char v[8]; snprintf(v, sizeof v, "%d %%", volumen);
   rectangulo(54, 24, 260, 64, 32, BORDE); rectangulo(55, 25, 258, 62, 31, CIRUELA);
@@ -319,17 +346,22 @@ static void panel(uint32_t ms) {
   marco(ms, 0); envia(250, AL);
 }
 static void pantallaPlaneta(uint32_t ms, float dt) {
-  static char ant[128]; Mundo m{tocando, bpm, nivel, {"", "Muy pronto", "Muy pronto", "Aquí va tu próxima idea"}};
+  static char ant[300]; char a1[100], a3[64], junto[300]; const int nec = agentesCuenta('n'), tr = agentesCuenta('t'), fa = agentesCuenta('x');
+  if (nAg < 0) strcpy(a1, "Abre Gentle Shell"); else if (!nAg) strcpy(a1, "Nadie por aquí");
+  else if (nec) { int i = 0; while (ag[i].est != 'n') i++; snprintf(a1, sizeof a1, "%s te necesita", nec > 1 ? "Más de uno" : ag[i].nombre); }
+  else if (fa) strcpy(a1, "Algo falló"); else if (tr) snprintf(a1, sizeof a1, "%d trabajando", tr); else strcpy(a1, "Todos descansan");
+  if (gastoHoy[0]) snprintf(a3, sizeof a3, "%s hoy · %s", gastoHoy, tokensHoy); else strcpy(a3, "Haciendo cuentas");
+  Mundo m{tocando, bpm, nivel, {"", a1, radio == R_RESPONDE ? "Tienes una respuesta" : radio == R_ESPERA ? "Esperando respuesta" : "Háblales a tus agentes", a3, "Aquí va tu próxima idea"}, usoMax, nec > 0};
   m.estado[0] = !conectado ? "Esperando a tu Mac" : tocando ? titulo : "En pausa";
-  bool todo = planetaPaso(dt) || sucio || strncmp(ant, m.estado[0], sizeof ant - 1); strlcpy(ant, m.estado[0], sizeof ant); sucio = false;
+  snprintf(junto, sizeof junto, "%s|%s|%s|%s", m.estado[0], a1, m.estado[2], a3); bool todo = planetaPaso(dt) || sucio || strcmp(ant, junto); strcpy(ant, junto); sucio = false;
   const bool orilla = !todo && cuadroN % 3 == 0; planetaDibuja(m, ms, todo); pastilla(); marco(ms, dt, todo || orilla ? AL : LETRERO);
   uint32_t a = micros(); envia(0, todo ? AL : LETRERO, orilla); usEnvio += micros() - a;
 }
 static void pantallaPronto(uint32_t ms, float dt) {
-  static const char *D[] = {"", "Aquí verás trabajar a tus agentes", "Aquí les hablarás a tus agentes", "Cada herramienta nueva nace como un lugar más"};
-  Mundo m{tocando, bpm, nivel, {}}; limpia(0, AL); sucio = false;
-  rectangulo(64, 236, 240, 6, 3, BLANCO); lugar(cual_, cual_ == 1 ? 190 : 184, 238, 0, cual_ == 1 ? 1 : 1.6f, m, ms);
-  textoCentrado(F30, NOMBRE[cual_], 254, CREMA); textoDosLineas(F22, D[cual_], 296, 28, SUAVE, 300);
+  static const char *D = "Cada herramienta nueva nace como un lugar más";
+  Mundo m{tocando, bpm, nivel, {}, -1, false}; limpia(0, AL); sucio = false;
+  rectangulo(64, 236, 240, 6, 3, BLANCO); lugar(cual_, 184, 238, 0, 1.6f, m, ms);
+  textoCentrado(F30, NOMBRE[cual_], 254, CREMA); textoDosLineas(F22, D, 296, 28, SUAVE, 300);
   textoCentrado(F22, "Desliza a la derecha", 378, TINTE[cual_]);
   marco(ms, dt); uint32_t a = micros(); envia(0, AL); usEnvio += micros() - a;
 }
@@ -356,6 +388,12 @@ static void pantallaLista(uint32_t ms, float dt) {
   if (!nLista) textoDosLineas(F22, "Pide una con el micrófono y aparecerá aquí", 190, 30, SUAVE, 290);
   if (m > 0) { int h = 300 * 300 / (300 + m); rectangulo(354, 80 + (int)(constrain(rollo / m, 0.f, 1.f) * (280 - h)), 4, h, 2, BORDE); }
   marco(ms, dt); envia(0, AL);
+}
+static void pantallaAgentes(uint32_t ms, float dt) {
+  sucio = false;
+  if (modo == MANADA) manadaDibuja(ms, dt); else if (modo == GASTO) gastoDibuja(ms, dt);
+  else radioDibuja(ms, nivelVoz, oido, aviso[0] && (int32_t)(avisoHasta - millis()) > 0 ? aviso : nullptr);
+  marco(ms, dt); uint32_t a = micros(); envia(0, AL); usEnvio += micros() - a;
 }
 static void pantallaCalibra(uint32_t ms) {
   limpia(0, AL);
@@ -386,11 +424,11 @@ void loop() {
   static uint32_t ant = millis(), cuenta, desde; static uint8_t brillo;
   uint32_t ms = millis(); float dt = min(.1f, (ms - ant) / 1000.f); ant = ms;
   leeMac(); toque();
-  if (tocando || modo == ESCUCHA || modo == COMPONE) ultimoUso = ms;
+  if (tocando || modo == ESCUCHA || modo == COMPONE || grabando) ultimoUso = ms;
   uint8_t b = ms - ultimoUso > 120000 ? 60 : 208;         // descansa la pantalla tras 2 min dormida
   if (b != brillo) pantallaBrillo(brillo = b);
   uint32_t u0 = micros(); cuadroN++; niveles(ms, dt); pasoViaje(dt);
-  if (modo == LISTA) pantallaLista(ms, dt); else if (modo == CALIBRA) pantallaCalibra(ms); else if (modo == PLANETA) pantallaPlaneta(ms, dt); else if (modo == PRONTO) pantallaPronto(ms, dt); else { escena(ms, dt); panel(ms); } usCuadro += micros() - u0;
+  if (modo == LISTA) pantallaLista(ms, dt); else if (modo == CALIBRA) pantallaCalibra(ms); else if (modo == PLANETA) pantallaPlaneta(ms, dt); else if (modo == PRONTO) pantallaPronto(ms, dt); else if (modo > PRONTO) pantallaAgentes(ms, dt); else { escena(ms, dt); panel(ms); } usCuadro += micros() - u0;
   cuenta++;
   if (ms - desde >= 5000) { if (conectado) manda("fps %u modo=%d dibujo=%u envio=%u us", (unsigned)(cuenta * 1000 / (ms - desde)), modo, (unsigned)((usCuadro - usEnvio) / cuenta), (unsigned)(usEnvio / cuenta)); cuenta = usCuadro = usEnvio = 0; desde = ms; }
   int falta = 25 - (int)(millis() - ms); if (falta > 0) delay(falta);
