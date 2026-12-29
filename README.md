@@ -53,3 +53,11 @@ La capibara y el logo son de The Capibara: no se pueden reutilizar. La letra Fig
 
 `uv run puente/gentlebara.py --calibrar` pide tocar cuatro círculos y guarda el ajuste en la placa.
 El historial de canciones vive en `datos/canciones.json` (solo en esta Mac, máximo 40).
+
+## Menú principal
+
+Al encender aparece un planeta (`placa/src/planeta.cpp`). Desliza a los lados para girarlo, toca para entrar y, dentro de una herramienta, desliza a la derecha para regresar. Para sumar un lugar: sube `LUGARES`, agrega su nombre y color, y su dibujo en `lugar()`.
+
+El dibujo corre en un procesador y el envío a la pantalla en el otro; quien dibuja solo pisa filas que ya salieron (`espera`).
+
+Los sprites se regeneran con `uv run herramientas/manada.py` y luego `uv run herramientas/hacer_arte.py`.

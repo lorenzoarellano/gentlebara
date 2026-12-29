@@ -5,9 +5,10 @@
 #include <mbedtls/base64.h>
 #include "chips.h"
 #include "pantalla.h"
+#include "planeta.h"
 
-enum Modo { REPRODUCTOR, ESCUCHA, COMPONE, LISTA, CALIBRA };
-static Modo modo = REPRODUCTOR;
+enum Modo { REPRODUCTOR, ESCUCHA, COMPONE, LISTA, CALIBRA, PLANETA, PRONTO };
+static Modo modo = PLANETA;
 static bool conectado, tocando, sucio = true; static int oprimido = -1;
 static int volumen = 35; static float bpm = 90;
 static char titulo[128] = "Gentlebara", info[96] = "", oido[256] = "", aviso[96] = "";
@@ -17,10 +18,21 @@ static volatile bool grabando; static volatile float nivelVoz;
 static SemaphoreHandle_t puerto;
 
 static void manda(const char *f, ...) {
-  char b[64]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a);
+  char b[160]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a);
   xSemaphoreTake(puerto, portMAX_DELAY); Serial.println(b); xSemaphoreGive(puerto);
 }
 static void cambia(Modo m) { if (m != modo) { modo = m; oprimido = -1; inicioModo = inicioAnim = millis(); } sucio = true; }
+
+// ---- viaje entre el planeta y las herramientas: el iris se cierra sobre una y se abre en la otra
+static int destino = -1, cual_ = 0; static float cierre = 1; static uint16_t tinteViaje = ACENTO;
+static void viaja(Modo m) { if (destino < 0 && m != modo) { destino = m; cierre = 1; tinteViaje = TINTE[cual_]; } }
+static void pasoViaje(float dt) {
+  if (destino < 0) return;
+  float antes = cierre; cierre -= min(dt, .05f) * 3.4f; sucio = true;
+  if (antes > 0 && cierre <= 0) cambia((Modo)destino);
+  if (cierre <= -1) { destino = -1; iris(0, 0, -1, 0); return; }
+  bool p = modo == PLANETA; iris(p ? 246 : 184, p ? 230 : 224, powf(fabsf(cierre), 1.6f) * 400, tinteViaje);
+}
 
 static bool hayPantalla, hayMicro;
 static int pruebaX, pruebaY, pruebaX2, pruebaY2, pruebaMs; static volatile uint32_t pruebaIni;   // toque simulado, para probar sin dedo
@@ -50,7 +62,7 @@ static void calibra(int x, int y) {
   paso = 0; if (!bien) return;
   calX = a; calX0 = 84 - iz * a; calY = b; calY0 = 100 - ar * b;
   float v[4] = {calX, calX0, calY, calY0}; memo.putBytes("toque", v, sizeof v);
-  cambia(REPRODUCTOR);
+  cambia(PLANETA);
 }
 
 // ---- mensajes de la Mac
@@ -84,7 +96,7 @@ static void mensaje(char *l) {
   else if (l[0] == 'F') grabando = false;              // la Mac ya oyó el final de la frase
   else if (l[0] == 'C') { copia(oido, sizeof oido, r); grabando = false; cambia(COMPONE); }
   else if (l[0] == 'D') { grabando = false; if (modo == ESCUCHA || modo == COMPONE) cambia(REPRODUCTOR); }
-  else if (l[0] == 'E') { copia(aviso, sizeof aviso, r); avisoHasta = millis() + 4500; grabando = false; cambia(REPRODUCTOR); }
+  else if (l[0] == 'E') { copia(aviso, sizeof aviso, r); avisoHasta = millis() + 4500; grabando = false; if (modo == ESCUCHA || modo == COMPONE || modo == LISTA) cambia(REPRODUCTOR); sucio = true; }
 }
 static void leeMac() {
   static char l[400]; static int n;
@@ -92,7 +104,7 @@ static void leeMac() {
     char c = Serial.read();
     if (c == '\n') { l[n] = 0; if (n) mensaje(l); n = 0; } else if (c != '\r' && n < (int)sizeof l - 1) l[n++] = c;
   }
-  if (conectado && millis() - ultimoMac > 2500) { conectado = tocando = grabando = false; memset(meta, 0, sizeof meta); if (modo != CALIBRA) cambia(REPRODUCTOR); sucio = true; }
+  if (conectado && millis() - ultimoMac > 2500) { conectado = tocando = grabando = false; memset(meta, 0, sizeof meta); if (modo == ESCUCHA || modo == COMPONE) cambia(REPRODUCTOR); sucio = true; }
 }
 
 // ---- micrófono: 40 ms por mensaje, en base64
@@ -120,6 +132,7 @@ static void tareaToque(void *) {
   bool abajo = false; int fallas = 0; uint32_t ini = 0; TickType_t reloj = xTaskGetTickCount();
   for (;;) {
     int x, y; bool hay = toqueLee(x, y);
+    static uint32_t simulado; if (pruebaIni) simulado = millis(); if (hay && simulado && millis() - simulado < 3000) hay = false;   // en pruebas manda el simulado
     if (hay && modo != CALIBRA) { x = constrain((int)(x * calX + calX0), 0, AN - 1); y = constrain((int)(y * calY + calY0), 0, AL - 1); }
     if (pruebaIni) {
       int dt = millis() - pruebaIni; hay = dt < pruebaMs; x = pruebaX + (pruebaX2 ? (pruebaX2 - pruebaX) * dt / pruebaMs : 0); y = pruebaY + (pruebaY2 ? (pruebaY2 - pruebaY) * dt / pruebaMs : 0);
@@ -147,7 +160,7 @@ static void ejecuta(const char *o) {
 }
 static float fondoLista() { return max(0, nLista * FILA - (AL - CAB - 24)); }
 static void toque() {
-  enum Gesto { NADA, VOLUMEN, LADO, RUEDA };
+  enum Gesto { NADA, VOLUMEN, LADO, RUEDA };    // VOLUMEN sirve igual en el planeta
   static bool abajo, vale; static Gesto g; static int x0, y0, v0, yAnt; static float r0; static uint32_t marca, tAnt; Dedo d;
   auto mueve = [&](int x, int y) {
     int dx = x - x0, dy = y - y0;
@@ -157,28 +170,32 @@ static void toque() {
       else { g = modo == LISTA ? RUEDA : VOLUMEN; y0 = y; }
       dy = y - y0;
     }
-    if (g == VOLUMEN && modo == REPRODUCTOR) {
+    if (g == VOLUMEN && conectado && (modo == REPRODUCTOR || modo == PLANETA)) {
       int v = constrain(v0 - dy * 100 / 240, 0, 100); volHasta = millis() + 1200;
       if (v != volumen) { volumen = v; manda("vol %d", v); }
     } else if (g == RUEDA && modo == LISTA) {
       rollo = r0 - dy; float m = fondoLista(); if (rollo < 0) rollo /= 3; else if (rollo > m) rollo = m + (rollo - m) / 3;
       uint32_t h = millis(); if (h > tAnt) { impulso = .6f * impulso + .4f * (yAnt - y) * 1000.f / (h - tAnt); tAnt = h; yAnt = y; }
       sucio = true;
-    } else if (g == LADO && vale && abs(dx) > 55) {
-      if (dx < 0 && modo == REPRODUCTOR) { vale = false; rollo = impulso = 0; entra = 1; cambia(LISTA); manda("lista"); }
+    } else if (g == LADO && modo == PLANETA) planetaArrastra(x);
+    else if (g == LADO && vale && abs(dx) > 55) {
+      if (dx < 0 && modo == REPRODUCTOR && conectado) { vale = false; rollo = impulso = 0; entra = 1; cambia(LISTA); manda("lista"); }
       else if (dx > 0 && modo == LISTA) { vale = false; cambia(REPRODUCTOR); }
+      else if (dx > 0 && (modo == REPRODUCTOR || modo == PRONTO)) { vale = false; viaja(PLANETA); }
     }
   };
   while (xQueueReceive(dedos, &d, 0)) {
     ultimoUso = millis();
     if (d.baja) {
-      abajo = vale = conectado && millis() - inicioModo > 250; g = NADA; x0 = d.x; y0 = yAnt = d.y; v0 = volumen; r0 = rollo; impulso = 0; tAnt = millis();
+      abajo = vale = destino < 0 && millis() - inicioModo > 250; if (abajo && modo == PLANETA) planetaAgarra(d.x); g = NADA; x0 = d.x; y0 = yAnt = d.y; v0 = volumen; r0 = rollo; impulso = 0; tAnt = millis();
       if (abajo && (oprimido = cual(d.x, d.y)) >= 0) { marca = millis(); sucio = true; }
     } else {
       if (modo == CALIBRA) calibra(d.x, d.y);
       else if (abajo) {
         mueve(d.x, d.y);
-        if (g == NADA && oprimido >= 0) ejecuta((modo == ESCUCHA ? DICTA : JUGAR)[oprimido].orden);
+        if (modo == PLANETA) {
+          if (g == LADO) planetaSuelta(); else if (g == NADA) { cual_ = planetaActual(); manda("lugar %d", cual_); viaja(cual_ == 0 ? REPRODUCTOR : PRONTO); }
+        } else if (g == NADA && oprimido >= 0) ejecuta((modo == ESCUCHA ? DICTA : JUGAR)[oprimido].orden);
         else if (g == NADA && modo == LISTA && d.y >= CAB) {
           int i = (d.y - CAB + rollo) / FILA;
           if (i >= 0 && i < nLista) { actual = i; manda("pon %d", i); strlcpy(aviso, "Cambiando…", sizeof aviso); avisoHasta = millis() + 1500; cambia(REPRODUCTOR); }
@@ -226,22 +243,32 @@ static void vuela(const Masc &m, const Clave *r, float t, float x, float y, uint
 }
 
 static uint32_t usEnvio, usCuadro, cuadroN;
-static void marco(uint32_t ms, float dt, bool completo) {
+static void marco(uint32_t ms, float dt, int hasta = AL) {
   static float giro, pulso; float n = 0; for (float v : nivel) n = max(n, v);
   if (modo == ESCUCHA) n = nivelVoz;
   pulso += ((tocando || modo != REPRODUCTOR ? .62f + .38f * n : .42f + .08f * sinf(ms * .0015f)) - pulso) * min(1.f, dt * 8);
   giro -= dt * (tocando ? bpm / 1500 : .02f); giro -= floorf(giro);
-  borde(giro, pulso, completo);
+  borde(giro, pulso, hasta);
 }
-static void escena(uint32_t ms, float dt) {
-  static float compas; const bool volVisible = modo == REPRODUCTOR && (int32_t)(volHasta - millis()) > 0;
-  limpia(0, 250);
+static void niveles(uint32_t ms, float dt) {
   for (int i = 0; i < 20; i++) {
     float m = meta[i];
     if (modo == ESCUCHA) m = nivelVoz * (.35f + .65f * fabsf(sinf(ms * .006f + i * 1.7f))) * (1 - fabsf(i - 9.5f) / 13);
     else if (modo == COMPONE) m = .25f + .22f * sinf(ms * .004f + i * .55f);
     else if (!tocando) m = .04f + .03f * sinf(ms * .0015f + i * .5f);
     nivel[i] += (m - nivel[i]) * min(1.f, dt * (m > nivel[i] ? 28 : 10));
+  }
+}
+static void pastilla() {
+  if ((int32_t)(volHasta - millis()) <= 0) return;
+  char v[8]; snprintf(v, sizeof v, "%d %%", volumen);
+  rectangulo(54, 24, 260, 64, 32, BORDE); rectangulo(55, 25, 258, 62, 31, CIRUELA);
+  rectangulo(76, 50, 130, 12, 6, VINO); if (volumen) rectangulo(76, 50, max(12, 130 * volumen / 100), 12, 6, ACENTO);
+  texto(F28, v, 292 - anchoTexto(F28, v), 38, CREMA);
+}
+static void escena(uint32_t ms, float dt) {
+  static float compas; limpia(0, 250);
+  for (int i = 0; i < 20; i++) {
     barra(27 + i * 16, 10, 240, 8 + nivel[i] * 165, mezcla(NEGRO, ACENTO, 19 + nivel[i] * 13));
   }
   rectangulo(24, 240, 320, 6, 3, BLANCO);
@@ -262,13 +289,8 @@ static void escena(uint32_t ms, float dt) {
     capibara(cuadro(sDue, nDue, tDue, t), 62, 2);
     for (int i = 0; i < 3; i++) vuela(ZETA, RUTA[3], s / 3.9f + i / 3.f, 224, 70, CREMA);
   }
-  if (volVisible) {
-    char v[8]; snprintf(v, sizeof v, "%d %%", volumen);
-    rectangulo(54, 24, 260, 64, 32, BORDE); rectangulo(55, 25, 258, 62, 31, CIRUELA);
-    rectangulo(76, 50, 130, 12, 6, VINO); if (volumen) rectangulo(76, 50, max(12, 130 * volumen / 100), 12, 6, ACENTO);
-    texto(F28, v, 292 - anchoTexto(F28, v), 38, CREMA);
-  }
-  marco(ms, dt, cuadroN % 3 == 0);
+  if (modo == REPRODUCTOR) pastilla();
+  marco(ms, dt, cuadroN % 3 ? 250 : AL);
   uint32_t a = micros(); envia(0, 250); usEnvio += micros() - a;
 }
 static void panel(uint32_t ms) {
@@ -294,7 +316,22 @@ static void panel(uint32_t ms) {
     const Masc *m[] = {&B_MIC, tocando ? &B_PAUSA : &B_PLAY};
     for (int i = 0; i < 2; i++) boton(*m[i], JUGAR[i].x, JUGAR[i].y, oprimido == i);
   }
-  marco(ms, 0, true); envia(250, AL);
+  marco(ms, 0); envia(250, AL);
+}
+static void pantallaPlaneta(uint32_t ms, float dt) {
+  static char ant[128]; Mundo m{tocando, bpm, nivel, {"", "Muy pronto", "Muy pronto", "Aquí va tu próxima idea"}};
+  m.estado[0] = !conectado ? "Esperando a tu Mac" : tocando ? titulo : "En pausa";
+  bool todo = planetaPaso(dt) || sucio || strncmp(ant, m.estado[0], sizeof ant - 1); strlcpy(ant, m.estado[0], sizeof ant); sucio = false;
+  const bool orilla = !todo && cuadroN % 3 == 0; planetaDibuja(m, ms, todo); pastilla(); marco(ms, dt, todo || orilla ? AL : LETRERO);
+  uint32_t a = micros(); envia(0, todo ? AL : LETRERO, orilla); usEnvio += micros() - a;
+}
+static void pantallaPronto(uint32_t ms, float dt) {
+  static const char *D[] = {"", "Aquí verás trabajar a tus agentes", "Aquí les hablarás a tus agentes", "Cada herramienta nueva nace como un lugar más"};
+  Mundo m{tocando, bpm, nivel, {}}; limpia(0, AL); sucio = false;
+  rectangulo(64, 236, 240, 6, 3, BLANCO); lugar(cual_, cual_ == 1 ? 190 : 184, 238, 0, cual_ == 1 ? 1 : 1.6f, m, ms);
+  textoCentrado(F30, NOMBRE[cual_], 254, CREMA); textoDosLineas(F22, D[cual_], 296, 28, SUAVE, 300);
+  textoCentrado(F22, "Desliza a la derecha", 378, TINTE[cual_]);
+  marco(ms, dt); uint32_t a = micros(); envia(0, AL); usEnvio += micros() - a;
 }
 static void pantallaLista(uint32_t ms, float dt) {
   bool mueve = fabsf(impulso) > 8 || entra > .002f; float m = fondoLista();
@@ -304,7 +341,7 @@ static void pantallaLista(uint32_t ms, float dt) {
     if (fabsf(q - rollo) > .5f) { rollo += (q - rollo) * min(1.f, dt * 12); impulso *= .8f; mueve = true; } else rollo = q == rollo ? rollo : q;
   }
   entra *= expf(-12 * dt); int ex = entra * AN;
-  if (!sucio && !mueve && !tocando) { marco(ms, dt, true); if (cuadroN % 3 == 0) envia(0, AL); return; }
+  if (!sucio && !mueve && !tocando) { marco(ms, dt); if (cuadroN % 3 == 0) envia(0, AL); return; }
   sucio = false; limpia(0, AL);
   for (int i = max(0, (int)(rollo / FILA)); i < nLista; i++) {
     int y = CAB + i * FILA - (int)rollo; if (y >= AL) break;
@@ -318,7 +355,7 @@ static void pantallaLista(uint32_t ms, float dt) {
   textoCentrado(F28, "Tus canciones", 24, CREMA);
   if (!nLista) textoDosLineas(F22, "Pide una con el micrófono y aparecerá aquí", 190, 30, SUAVE, 290);
   if (m > 0) { int h = 300 * 300 / (300 + m); rectangulo(354, 80 + (int)(constrain(rollo / m, 0.f, 1.f) * (280 - h)), 4, h, 2, BORDE); }
-  marco(ms, dt, true); envia(0, AL);
+  marco(ms, dt); envia(0, AL);
 }
 static void pantallaCalibra(uint32_t ms) {
   limpia(0, AL);
@@ -338,7 +375,7 @@ void setup() {
   if (memo.getBytes("toque", v, sizeof v) == sizeof v) { calX = v[0]; calX0 = v[1]; calY = v[2]; calY0 = v[3]; }
   else modo = CALIBRA;
   chipsInicia();
-  hayPantalla = pantallaInicia(); hayMicro = microInicia();
+  hayPantalla = pantallaInicia() && planetaInicia(); hayMicro = microInicia();
   secuencias();
   dedos = xQueueCreate(16, sizeof(Dedo));
   xTaskCreatePinnedToCore(tareaToque, "toque", 4096, nullptr, 4, nullptr, 0);
@@ -352,9 +389,9 @@ void loop() {
   if (tocando || modo == ESCUCHA || modo == COMPONE) ultimoUso = ms;
   uint8_t b = ms - ultimoUso > 120000 ? 60 : 208;         // descansa la pantalla tras 2 min dormida
   if (b != brillo) pantallaBrillo(brillo = b);
-  uint32_t u0 = micros(); cuadroN++;
-  if (modo == LISTA) pantallaLista(ms, dt); else if (modo == CALIBRA) pantallaCalibra(ms); else { escena(ms, dt); panel(ms); } usCuadro += micros() - u0;
+  uint32_t u0 = micros(); cuadroN++; niveles(ms, dt); pasoViaje(dt);
+  if (modo == LISTA) pantallaLista(ms, dt); else if (modo == CALIBRA) pantallaCalibra(ms); else if (modo == PLANETA) pantallaPlaneta(ms, dt); else if (modo == PRONTO) pantallaPronto(ms, dt); else { escena(ms, dt); panel(ms); } usCuadro += micros() - u0;
   cuenta++;
-  if (ms - desde >= 5000) { if (conectado) manda("fps %u dibujo=%u envio=%u us", (unsigned)(cuenta * 1000 / (ms - desde)), (unsigned)((usCuadro - usEnvio) / cuenta), (unsigned)(usEnvio / cuenta)); cuenta = usCuadro = usEnvio = 0; desde = ms; }
+  if (ms - desde >= 5000) { if (conectado) manda("fps %u modo=%d dibujo=%u envio=%u us", (unsigned)(cuenta * 1000 / (ms - desde)), modo, (unsigned)((usCuadro - usEnvio) / cuenta), (unsigned)(usEnvio / cuenta)); cuenta = usCuadro = usEnvio = 0; desde = ms; }
   int falta = 25 - (int)(millis() - ms); if (falta > 0) delay(falta);
 }

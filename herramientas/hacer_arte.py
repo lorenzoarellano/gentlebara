@@ -86,6 +86,32 @@ b = 0
 for k, n in grupos.items(): cab.append(f"constexpr int C_{k}={b}, N_{k}={n};"); b += n
 cab.append("static const uint32_t CAPI_POS[]={" + ",".join(map(str, pos)) + "};")
 
+# ---- La manada: tiras en color. 32.. = color (rosa, ámbar, menta) * 8 + intensidad
+def rle_color(im):
+    a = np.asarray(im).astype(float); c, al = a[..., :3], a[..., 3] / 255; mx, mn = c.max(-1), c.min(-1)
+    v = np.where(al >= .97, 1 + np.round(mn / 255 * 14), np.where(al * mx / 255 < .05, 0, 16 + np.round(al * mx / 255 * 15))).astype(np.uint8)
+    pal = np.array([[240, 149, 200], [242, 184, 109], [180, 231, 199]], float); sat = (mx - mn > 38) & (al > .2)
+    ci = np.argmin([np.abs(c / np.maximum(mx, 1)[..., None] - p / p.max()).sum(-1) for p in pal], 0)
+    v = np.where(sat, 32 + ci * 8 + np.round(np.clip(al * mx / 242, 0, 1) * 7), v).astype(np.uint8); out = bytearray()
+    for f in v:
+        k = np.concatenate([[0], np.flatnonzero(np.diff(f)) + 1, [len(f)]])
+        for x, y in zip(k[:-1], k[1:]):
+            n = int(y - x)
+            while n > 0: out += bytes([f[x], min(n, 255)]); n -= 255
+    return bytes(out)
+
+
+cab.append("struct Tira{uint8_t w,h; int16_t ax,ay; const uint32_t*pos;};"); antes = len(blob)
+for nombre, ancho, giro, solo in (("lista", 158, 5.7, None), ("duerme", 158, 5.7, None), ("cria_lista", 84, 11, None), ("cria_sigue", 84, 11, [2]), ("cria_trabaja", 84, -10, None), ("cria_duerme", 84, -10, None)):
+    im = Image.open(ARTE / f"manada/{nombre}.png"); E = ancho / 250; cs = []
+    for i in solo or range(12):
+        c = Image.new("RGBA", (310, 310)); c.paste(im.crop((i * 250, 0, i * 250 + 250, 270)), (30, 10))
+        cs.append(c.rotate(giro, Image.BICUBIC, center=(30 + 105, 280)).resize((round(310 * E), round(310 * E)), Image.LANCZOS))
+    x0, y0, x1, y1 = np.array([c.getchannel("A").point(lambda v: 255 * (v > 12)).getbbox() for c in cs]).T
+    x0, y0, x1, y1 = int(x0.min()), int(y0.min()), int(x1.max()), int(y1.max()); n = "T_" + nombre.upper()
+    cab.append(f"static const uint32_t {n}_P[]={{{','.join(str(agrega(rle_color(c.crop((x0, y0, x1, y1))))) for c in cs)}}};\nstatic const Tira {n}{{{x1 - x0},{y1 - y0},{round(135 * E) - x0},{round(280 * E) - y0},{n}_P}};")
+print("manada", (len(blob) - antes) // 1024, "KB")
+
 # ---- adornos: por pixel (cobertura, relleno)
 cab.append("struct Masc{uint32_t pos; uint8_t w,h;};")
 
