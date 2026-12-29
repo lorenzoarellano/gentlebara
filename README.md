@@ -1,79 +1,169 @@
+<div align="center">
+
 # Gentlebara
 
-Una capibara de escritorio que controla la música de tu Mac, cuida a tus agentes de Gentle Shell y cuenta tus tokens. Vive en una
-[Waveshare ESP32-S3-Touch-AMOLED-1.8 **V2**](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.8)
-y maneja [gentle-stream](https://github.com/Gentleman-Programming), el reproductor de Gentle Shell.
+**Una capibara de escritorio que controla tu música, cuida a tus agentes de IA y cuenta tus tokens.**
 
-> Proyecto independiente, no oficial, compatible con Gentle Shell.
+Vive en una pantallita ESP32 de 1.8" conectada por USB a tu Mac.
 
-## Usarlo
+![Las pantallas de Gentlebara: el planeta, el reproductor, la manada, el walkie-talkie y tu consumo](docs/pantallas.png)
 
-1. Conecta la placa por USB.
-2. En la Mac, una sola vez: `herramientas/arranque.sh instalar`. El puente se abre al iniciar sesión y vuelve solo si falla.
+</div>
 
-`arranque.sh estado` muestra cómo va, `reiniciar` lo reabre (úsalo tras cambiar el código) y `quitar` lo desinstala.
-Si mueves la carpeta del proyecto, instálalo otra vez. Para cargar un programa a la placa o calibrarla, quítalo primero, porque ocupa el puerto.
-El registro está en `~/Library/Logs/Gentlebara` y no guarda lo que dictas. Para abrirlo a mano: `uv run puente/gentlebara.py`.
+> Proyecto independiente y no oficial, compatible con [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell-gpui).
+>
+> **English:** Gentlebara is a desk capybara on a Waveshare ESP32-S3 AMOLED board. Over USB it controls Gentle Shell's music, shows your AI agents, lets you talk to them, and tracks token usage. macOS 26 only. The interface, voice input and docs are in Spanish.
 
-| En la pantalla | Qué hace |
+## Qué hace
+
+| Lugar | Para qué sirve |
 |---|---|
-| Botón central | Reproduce o pausa. En pausa, la capibara se duerme |
-| Deslizar hacia arriba o abajo | Sube o baja el volumen |
-| Deslizar de derecha a izquierda | Abre "Tus canciones"; toca una para ponerla (no gasta tokens) |
-| Deslizar de izquierda a derecha en la lista | Regresa al reproductor |
-| Micrófono | Dicta qué música quieres; ✓ la crea, ✕ cancela |
+| **Reproductor** | Pausa, volumen, tus canciones, y pedir música con la voz |
+| **La manada** | Cada agente es una capibara y sus subagentes, sus crías. Te avisa si alguien te necesita y puedes contestarle |
+| **Walkie-talkie** | Mantén el dedo, habla y suelta: tu mensaje le llega al agente |
+| **Tu consumo** | Costo y tokens de hoy, 7 y 30 días, y cuánto llevas de tu plan |
 
-Mientras dictas, la música se pausa sola. La voz se transcribe **en tu Mac**, sin internet.
-Al tocar ✓, el texto va al modelo que tengas configurado en Gentle Shell y **gasta tokens**.
+## Qué necesitas
 
-Requisitos: macOS 26, Xcode (compila el oído la primera vez), [uv](https://docs.astral.sh/uv/) y gentle-stream.
+**La placa:** [Waveshare ESP32-S3-Touch-AMOLED-1.8](https://docs.waveshare.com/ESP32-S3-Touch-AMOLED-1.8), **versión V2**, y un cable USB-C **que pase datos** (algunos solo cargan). No hay que soldar nada.
 
-## Cómo está hecho
+> [!IMPORTANT]
+> La V1 se ve igual, pero trae otra pantalla (SH8601) y otro táctil (FT3168): **este programa no es para ella**. Confirma con el vendedor que sea V2 (CO5300 y CST820).
 
-    placa (toques, voz)  --USB-->  puente (Python)  -->  gentle-stream
-    placa (dibujo)       <--USB--  estado y espectro <--
+**Tu MacBook:**
 
-- `placa/` programa del ESP32-S3. Cargar: `cd placa && pio run -t upload`
-- `puente/gentlebara.py` une todo; `puente/oido.swift` transcribe
-- `arte/` logo, poses y letra; `herramientas/hacer_arte.py` los convierte en `placa/src/arte.bin`
-- `maqueta/` el diseño original (sus imágenes viven en el artifact)
-- `respaldo/` copia de fábrica de la placa: **solo local, nunca se sube** (puede traer contraseñas de Wi-Fi)
+- macOS 26 o posterior. Probado en una Mac con Apple Silicon; en Intel no se ha probado.
+- [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell-gpui/releases), instalado en Aplicaciones y abierto al menos una vez, con su reproductor de música instalado.
+- [Xcode](https://apps.apple.com/app/xcode/id497799835), abierto una vez para que termine de instalarse. Lo usa el dictado.
+- [Homebrew](https://brew.sh).
 
-Mensajes por USB, uno por línea. A la placa: `S` estado y espectro, `T` título, `H` texto oído, `F` fin de voz,
-`C` componiendo, `D` listo, `E` error; de prueba: `P` captura, `Z x y [x2]` toque simulado, `?` saludo.
-De la placa: `toggle`, `next`, `vol N`, `rec`, `cancel`, `send` y `A` (voz en base64, 16 kHz).
+## Instalación
 
-El puente usa el socket interno de gentle-stream porque es rápido; una actualización podría cambiarlo.
+### 1. Instala las herramientas
 
-## Volver al programa original
+```bash
+brew install git uv platformio
+```
 
-`herramientas/restaurar_placa.sh`
+### 2. Descarga el proyecto
 
-## Derechos
+```bash
+git clone https://github.com/lorenzoarellano/gentlebara.git
+```
 
-La capibara y el logo son de The Capibara: no se pueden reutilizar. La letra Figtree usa licencia OFL (`arte/fuentes/OFL.txt`).
+```bash
+cd gentlebara
+```
 
-## Ajustar el toque
+Déjalo en una carpeta definitiva. Si después lo mueves, repite el paso 6.
 
-`uv run puente/gentlebara.py --calibrar` pide tocar cuatro círculos y guarda el ajuste en la placa.
-El historial de canciones vive en `datos/canciones.json` (solo en esta Mac, máximo 40).
+### 3. Conecta la placa y comprueba que tu Mac la vea
 
-## Menú principal
+```bash
+ls /dev/cu.usbmodem*
+```
 
-Al encender aparece un planeta (`placa/src/planeta.cpp`). Desliza a los lados para girarlo, toca para entrar y, dentro de una herramienta, desliza a la derecha para regresar. Para sumar un lugar: sube `LUGARES`, agrega su nombre y color, y su dibujo en `lugar()`.
+Debe salir algo como `/dev/cu.usbmodem1101`. Si no sale nada, prueba otro cable.
 
-El dibujo corre en un procesador y el envío a la pantalla en el otro; quien dibuja solo pisa filas que ya salieron (`espera`).
+### 4. Guarda el programa original (recomendado)
 
-Los sprites se regeneran con `uv run herramientas/manada.py` y luego `uv run herramientas/hacer_arte.py`.
+El paso 5 lo reemplaza. Esta copia te permite regresar:
 
-## La manada, el walkie-talkie y tu consumo
+```bash
+mkdir -p respaldo && uvx esptool --chip esp32s3 read-flash 0 0x1000000 respaldo/gentlebara-placa-original-16MB.bin
+```
 
-- **La manada**: cada agente abierto en Gentle Shell es una capibara y sus subagentes son sus crías. Desliza a la izquierda (o toca a la vecina) para pasar a la siguiente y la tarjeta para hablarle. Si alguien te necesita, termina o falla, sale un aviso arriba. Si te hace una pregunta, la tarjeta la abre completa: elige una opción y confirma con ✓. Las que piden escribir, traen más de 12 opciones o no caben completas se contestan en la app.
-- **Walkie-talkie**: mantén el dedo, habla y suelta. Verás el texto 4 segundos por si quieres cancelar (toca); mover mucho el dedo mientras hablas también cancela. El mensaje **gasta tokens** del agente. Si está trabajando, lo lee en su siguiente paso.
-- **Tu consumo**: costo y tokens de hoy, 7 y 30 días, y cuánto llevas de los límites de tu plan. El costo es el precio de lista estimado por Gentle Shell; "fuera de tu plan" es lo que gastaron proveedores sin límites de suscripción conocidos. Solo se leen números de `~/.gentle-shell/agent/sessions`, nunca el texto.
+> [!WARNING]
+> No compartas ese archivo: si la placa ya se conectó a una red, puede contener la contraseña de tu Wi-Fi. Git lo ignora.
 
-`puente/manada.py` habla con `gentle-shell-server stdio`, el canal local de la propia app (protocolo 1). No arranca el servidor; una actualización podría cambiarlo.
+### 5. Carga Gentlebara en la placa
 
-A la placa: `g` y `G` agentes, `B` avance del walkie-talkie, `U` totales, `V` barras, `W` límites, `X` aviso, `Q` pregunta, `O` cada opción. De la placa: `habla id`, `suelta`, `anula`, `mira id`, `deja`, `contesta clave n`.
+```bash
+pio run -d placa -t upload
+```
 
-La clave resume el texto exacto de la pregunta: si cambia mientras la lees, la respuesta no se envía.
+La primera vez descarga varias herramientas y tarda unos minutos. Termina con `SUCCESS`.
+Al encender, la placa pide **tocar cuatro círculos** para ajustar el toque; después aparece el planeta.
+
+### 6. Enciende el puente
+
+El puente es el programa de tu Mac que habla con la placa. Este comando lo deja corriendo y lo abre cada vez que inicias sesión:
+
+```bash
+herramientas/arranque.sh instalar
+```
+
+La primera vez prepara el dictado y puede tardar un poco. Para comprobarlo:
+
+```bash
+herramientas/arranque.sh estado
+```
+
+Si dice `state = running` y `Gentlebara conectado`, ya está. macOS puede avisar que `uv` se ejecuta en segundo plano: es el puente.
+
+## Cómo se usa
+
+| Gesto | Qué hace |
+|---|---|
+| Deslizar a los lados en el planeta | Cambia de lugar |
+| Tocar en el planeta | Entra |
+| Deslizar a la derecha | Regresa |
+| Deslizar arriba o abajo en el reproductor | Volumen |
+| Deslizar a la izquierda en el reproductor | Tus canciones |
+| Deslizar a la izquierda en La manada | Siguiente agente |
+| Micrófono, y luego ✓ | Pide música con tus palabras (✕ cancela) |
+| Mantener el dedo en el walkie-talkie | Habla; al soltar tienes 4 segundos para tocar y cancelar |
+
+Muestra hasta 8 agentes. Las preguntas que piden escribir, traen más de 12 opciones o no caben completas se contestan en la app.
+
+## Cómo está por dentro
+
+![Diagrama: el ESP32-S3 recibe el toque y la voz, usa la memoria, dibuja en la pantalla y se comunica con la Mac por USB-C](docs/placa.svg)
+
+La placa también trae batería opcional, bocina, reloj y sensor de movimiento; Gentlebara todavía no los usa.
+
+```mermaid
+flowchart LR
+    P["Placa<br/>dibuja, toque y voz"] <-->|USB| U["Puente<br/>en tu Mac"]
+    U <--> M["Música<br/>gentle-stream"]
+    U <--> A["Agentes<br/>Gentle Shell"]
+    U --> D["Dictado<br/>de macOS"]
+```
+
+La placa no usa Wi-Fi: necesita el cable y tu Mac encendida. Los pines y el protocolo están en las [notas técnicas](docs/TECNICO.md).
+
+## Privacidad y gasto
+
+- Tu voz se transcribe **en tu Mac**. macOS puede descargar una vez el modelo de voz.
+- **Pedir música con la voz y hablarles o contestarles a los agentes gasta tokens** y envía ese texto al modelo que tengas configurado en Gentle Shell.
+- Para el consumo solo se usan los números de tus sesiones, no el texto. El costo es una estimación con precios de lista, no tu factura.
+- El registro (`~/Library/Logs/Gentlebara`) no guarda lo que dictas.
+
+## Si algo falla
+
+| Problema | Qué hacer |
+|---|---|
+| La Mac no ve la placa | Usa un cable de datos. Si sigue igual, desconéctala, mantén **BOOT** mientras la conectas y suelta |
+| `port is busy` o no carga el programa | El puente ocupa el puerto: `herramientas/arranque.sh quitar`, carga, y luego `instalar` |
+| Colores raros, franja verde o pantalla negra | Es probable que tu placa sea V1 |
+| No aparecen los agentes | Abre Gentle Shell y al menos un agente |
+| No suena la música | Comprueba que el reproductor funcione dentro de Gentle Shell |
+| No oye lo que dictas | Necesita macOS 26 y Xcode. Abre Xcode una vez, borra `puente/oido` si existe y ejecuta `herramientas/arranque.sh reiniciar` |
+| El toque está desfasado | `herramientas/arranque.sh quitar`, luego `uv run puente/gentlebara.py --calibrar`; al terminar, Ctrl+C e `instalar` |
+| Dejó de funcionar al actualizar Gentle Shell | Usa sus canales internos, que pueden cambiar. [Abre un issue](https://github.com/lorenzoarellano/gentlebara/issues) |
+
+## Actualizar o desinstalar
+
+**Actualizar:** `herramientas/arranque.sh quitar`, `git pull`, y repite los pasos 5 y 6.
+
+**Desinstalar:** `herramientas/arranque.sh quitar`. Para regresar la placa a su programa original, con la copia del paso 4:
+
+```bash
+herramientas/restaurar_placa.sh
+```
+
+## Licencia
+
+El código es libre, con licencia [MIT](LICENSE).
+
+**La capibara, el logo y sus dibujos** (`arte/`, `maqueta/`, `docs/pantallas.png` y `placa/src/arte.bin`) son de The Capibara y no están incluidos en esa licencia: puedes usarlos para instalar Gentlebara, pero no en otros productos. Si publicas tu propia versión, cambia el personaje. La letra Figtree usa la licencia [OFL](arte/fuentes/OFL.txt).

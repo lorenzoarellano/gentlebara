@@ -1,0 +1,45 @@
+# Notas técnicas
+
+Para quien quiera modificar Gentlebara. Para instalarla, ve al [README](../README.md).
+
+## Cómo está hecho
+
+    placa (toques, voz)  --USB-->  puente (Python)  -->  gentle-stream
+    placa (dibujo)       <--USB--  estado y espectro <--
+
+- `placa/` programa del ESP32-S3. Cargar: `cd placa && pio run -t upload`
+- `puente/gentlebara.py` une todo; `puente/oido.swift` transcribe
+- `arte/` logo, poses y letra; `herramientas/hacer_arte.py` los convierte en `placa/src/arte.bin`
+- `maqueta/` el diseño original 
+- `respaldo/` copia de fábrica de la placa: **solo local, nunca se sube** (puede traer contraseñas de Wi-Fi)
+
+Mensajes por USB, uno por línea. A la placa: `S` estado y espectro, `T` título, `H` texto oído, `F` fin de voz,
+`C` componiendo, `D` listo, `E` error; de prueba: `P` captura, `Z x y [x2]` toque simulado, `?` saludo.
+De la placa: `toggle`, `next`, `vol N`, `rec`, `cancel`, `send` y `A` (voz en base64, 16 kHz).
+
+El puente usa el socket interno de gentle-stream porque es rápido; una actualización podría cambiarlo.
+
+## Conexiones internas de la placa (V2)
+
+| Pieza | Chip | Pines del ESP32-S3 |
+|---|---|---|
+| Pantalla (QSPI, 40 MHz) | CO5300 | datos 4, 5, 6, 7 · reloj 11 · selección 12 |
+| Toque (I²C) | CST820, dirección `0x15` | SDA 15 · SCL 14 |
+| Encendido de pantalla y toque (I²C) | expansor, dirección `0x20` | SDA 15 · SCL 14 |
+| Micrófono (I²S + I²C) | ES8311, dirección `0x18` | BCLK 9 · WS 45 · DOUT 8 · DIN 10 · MCLK 16 |
+
+La imagen de la V2 empieza en la columna 16; sin ese ajuste sale una franja verde a la derecha.
+
+## Menú principal
+
+Al encender aparece un planeta (`placa/src/planeta.cpp`). Desliza a los lados para girarlo, toca para entrar y, dentro de una herramienta, desliza a la derecha para regresar. Para sumar un lugar: sube `LUGARES`, agrega su nombre y color, y su dibujo en `lugar()`.
+
+El dibujo corre en un procesador y el envío a la pantalla en el otro; quien dibuja solo pisa filas que ya salieron (`espera`).
+
+Los sprites se regeneran con `uv run herramientas/manada.py` y luego `uv run herramientas/hacer_arte.py`.
+
+`puente/manada.py` habla con `gentle-shell-server stdio`, el canal local de la propia app (protocolo 1). No arranca el servidor; una actualización podría cambiarlo.
+
+A la placa: `g` y `G` agentes, `B` avance del walkie-talkie, `U` totales, `V` barras, `W` límites, `X` aviso, `Q` pregunta, `O` cada opción. De la placa: `habla id`, `suelta`, `anula`, `mira id`, `deja`, `contesta clave n`.
+
+La clave resume el texto exacto de la pregunta: si cambia mientras la lees, la respuesta no se envía.

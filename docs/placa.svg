@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 430" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" text-anchor="middle">
+<title>Cómo está por dentro la placa de Gentlebara</title>
+<rect width="880" height="430" rx="24" fill="#0a0a0a"/>
+<rect x="30" y="64" width="820" height="270" rx="34" fill="none" stroke="#444" stroke-width="2" stroke-dasharray="6 6"/>
+<text x="440" y="42" fill="#aaa" font-size="17">Dentro de la placa</text>
+<g stroke="#f095c8" stroke-width="3" fill="none"><path d="M260 137H335M260 261H335M545 137H620M545 261H620M440 306V366"/></g>
+<g fill="#f095c8"><path d="M335 137l-11-6v12zM335 261l-11-6v12zM620 137l-11-6v12zM440 366l-6-11h12zM440 306l-6 11h12z"/><path d="M620 261l-11-6v12zM545 261l11-6v12z"/></g>
+<g fill="#1b1b1b" stroke="#555" stroke-width="1.5"><rect x="60" y="92" width="200" height="90" rx="16"/><rect x="60" y="216" width="200" height="90" rx="16"/><rect x="620" y="92" width="200" height="90" rx="16"/><rect x="620" y="216" width="200" height="90" rx="16"/></g>
+<rect x="335" y="92" width="210" height="214" rx="22" fill="#f095c8"/>
+<g fill="#fff" font-size="20" font-weight="700"><text x="160" y="132">Vidrio táctil</text><text x="160" y="256">Micrófono</text><text x="720" y="132">Pantalla AMOLED</text><text x="720" y="256">Memoria</text></g>
+<g fill="#bbb" font-size="15"><text x="160" y="158">CST820 · tu dedo</text><text x="160" y="282">ES8311 · tu voz</text><text x="720" y="158">CO5300 · 368 × 448</text><text x="720" y="282">8 MB + 16 MB flash</text></g>
+<g fill="#1a0b14"><text x="440" y="176" font-size="25" font-weight="700">ESP32-S3</text><text x="440" y="206" font-size="16">el cerebro</text><text x="440" y="240" font-size="15">un núcleo dibuja,</text><text x="440" y="261" font-size="15">el otro envía</text></g>
+<rect x="300" y="366" width="280" height="46" rx="23" fill="#b4e7c7"/><text x="440" y="395" fill="#0b1a11" font-size="17" font-weight="700">Cable USB-C a tu Mac</text>
+</svg>

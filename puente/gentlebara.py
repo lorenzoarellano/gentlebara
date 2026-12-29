@@ -156,7 +156,7 @@ class Puente:
         if o.startswith(("fps", "hola")):
             if ARGS.consola: di("placa:", o)
             return
-        if not (LIBRO and o.startswith("toque")): di("placa:", o)
+        if not (LIBRO and (o.startswith("toque") or len(o) > 90)): di("placa:", o)      # una línea larga y suelta es voz cortada: no se guarda
         if o.startswith(("toque", "calibra")): return
         self.ya = True                                   # refresca la placa de inmediato
         if o == "lista": self.listar = True; return
@@ -352,7 +352,7 @@ try:
             time.sleep(1); continue
         try:
             with serial.Serial(puerto, 115200, timeout=.1, write_timeout=2, exclusive=True) as s:
-                di("Gentlebara conectado en", puerto); avisado = False; p = Puente(s); s.write(b"?\n" + (b"K\n" if ARGS.calibrar else b"")); ARGS.calibrar = False; p.corre(consola)
+                di("Gentlebara conectado en", puerto); avisado = False; p = Puente(s); s.write(b"?\nD\n" + (b"K\n" if ARGS.calibrar else b"")); ARGS.calibrar = False; p.corre(consola)
         except (OSError, serial.SerialException) as e:
             if not avisado: di("sin placa:", e); avisado = True
             time.sleep(1.5)
