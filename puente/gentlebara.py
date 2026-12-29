@@ -119,6 +119,7 @@ class Puente:
         self.oido = None; self.oyendo = self.enviar = self.pausada = False
         self.vol = None; self.titulo = None; self.fin = queue.Queue(); self.fotos = {}; self.foto = None; self.vivo = True; self.ya = False; self.can = Canciones(); self.estilo = None; self.listar = True
         self.para = None; self.antes = {}; self.sale = {}   # para: agente al que le hablas
+        self.mira = self.vista = None                    # mira: de quién es la pregunta abierta en la placa
         threading.Thread(target=self._lee, daemon=True).start()
 
     def manda(self, l): self.s.write((l + "\n").encode())
@@ -178,6 +179,12 @@ class Puente:
             except OSError: self.oido = None; self.sigue(); return self.manda("E Falta compilar el oído")
             self.para, self.oyendo, self.enviar = i, True, False
         elif o == "suelta" and self.oido and self.para: self.calla(); self.enviar = True
+        elif o.startswith("mira "): self.mira, self.vista = o[5:].strip(), None; self.pregunta()
+        elif o == "deja": self.mira = None
+        elif o.startswith("contesta "):
+            _, clave, n = o.split()
+            if self.mira and MANADA.contesta(self.mira, clave, int(n)): di("respuesta enviada al agente")
+            else: self.manda("E La pregunta cambió, léela otra vez")
         elif o == "anula":
             if self.para and self.oido: self.oido.mata(); self.oido = None; self.oyendo = self.enviar = False; self.sigue()
             elif MANADA.anula(): di("mensaje cancelado, no se envió")
@@ -244,7 +251,20 @@ class Puente:
             for l in ls: self.manda(l)
             self.sale[k] = (ls, t)
 
+    def pregunta(self):
+        """Le lleva a la placa la pregunta que está mirando, y le avisa si se contestó o cambió."""
+        r = MANADA.quedo()
+        if r is not None: self.manda("Q =" if r else "E El agente no aceptó la respuesta"); self.vista = None if not r else "hecha"
+        if not self.mira or MANADA.contestada or self.vista == "hecha": return
+        q = MANADA.cuestion(self.mira); k = q[0] if q else "-"
+        if k == self.vista: return
+        self.vista = k
+        if not q: return self.manda("Q -")
+        self.manda(f"Q {q[0]} {int(q[1])} {len(q[2])} {corta(MANADA.nombre(self.mira), 60) or 'Agente'}\t{q[3].encode()[:2900].decode(errors='ignore')}".replace("\n", " "))
+        for i, o in enumerate(q[2]): self.manda(f"O {q[0]} {i} {o}")
+
     def manada(self, t):
+        self.pregunta()
         l = MANADA.lista(); self.grupo("consumo", CUENTAS.l, t)
         self.grupo("manada", ["G -1"] if l is None else [f"g {k} {e} {cr} {i} {corta(n, 60)}\t{corta(li, 44)}\t{corta(d, 150)}" for k, (i, e, cr, n, li, d) in enumerate(l)] + [f"G {len(l)}"], t)
         for i, e, _, n, _, _ in l or []:                 # avisa solo cuando algo cambia

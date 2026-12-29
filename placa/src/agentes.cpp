@@ -74,7 +74,7 @@ void manadaDibuja(uint32_t ms, float dt) {
     int x = 180 + (i - (n - 1) / 2.f) * 92, e = est(a.crias[i]); tira(*C[e], (q / 2 + i * 2) % 6, x, 426, false);
     if (e == 2) punto(x + 26, 358 + 3 * sinf(ms * .006f), 6, ACENTO, 1);
   }
-  if (n) rectangulo(60, 424, 248, 5, 3, CREMA); else textoDosLineas(F22, "Toca la tarjeta para hablarle", 366, 28, SUAVE, 260);
+  if (n) rectangulo(60, 424, 248, 5, 3, CREMA); else textoDosLineas(F22, a.est == 'n' ? "Toca la tarjeta para contestarle" : "Toca la tarjeta para hablarle", 366, 28, SUAVE, 260);
 }
 void radioDibuja(uint32_t ms, float voz, const char *oido, const char *aviso) {
   const uint16_t c = TINTE[2]; const float t = ms / 1000.f; const int q = ms / 90 % 12; const bool on = radio == R_HABLA; limpia(0, AL);

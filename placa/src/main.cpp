@@ -7,8 +7,9 @@
 #include "pantalla.h"
 #include "planeta.h"
 #include "agentes.h"
+#include "pregunta.h"
 
-enum Modo { REPRODUCTOR, ESCUCHA, COMPONE, LISTA, CALIBRA, PLANETA, PRONTO, MANADA, RADIO, GASTO };
+enum Modo { REPRODUCTOR, ESCUCHA, COMPONE, LISTA, CALIBRA, PLANETA, PRONTO, MANADA, RADIO, GASTO, PREGUNTA };
 static const Modo PUERTA[LUGARES] = {REPRODUCTOR, MANADA, RADIO, GASTO, PRONTO};   // adónde lleva cada lugar
 static Modo modo = PLANETA;
 static bool conectado, tocando, sucio = true; static int oprimido = -1;
@@ -23,7 +24,7 @@ static void manda(const char *f, ...) {
   char b[160]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a);
   xSemaphoreTake(puerto, portMAX_DELAY); Serial.println(b); xSemaphoreGive(puerto);
 }
-static void cambia(Modo m) { if (m != modo) { if (m == MANADA) agentesEntra(); if (m == GASTO) gastoToca(24, 0); modo = m; oprimido = -1; inicioModo = inicioAnim = millis(); } sucio = true; }
+static void cambia(Modo m) { if (m != modo) { if (m == MANADA) agentesEntra(); if (m == GASTO) gastoToca(24, 0); if (m == PREGUNTA) preguntaAbre(); if (modo == PREGUNTA) manda("deja"); modo = m; oprimido = -1; inicioModo = inicioAnim = millis(); } sucio = true; }
 
 // ---- viaje entre el planeta y las herramientas: el iris se cierra sobre una y se abre en la otra
 static int destino = -1, cual_ = 0; static float cierre = 1; static uint16_t tinteViaje = ACENTO;
@@ -88,7 +89,7 @@ static void mensaje(char *l) {
   } else if (l[0] == 'T') {
     char *tab = strchr(r, '\t'); if (!tab) return;
     *tab = 0; copia(titulo, sizeof titulo, r); copia(info, sizeof info, tab + 1);
-  } else if (agentesMensaje(l[0], r)) sucio = true;
+  } else if (agentesMensaje(l[0], r) || preguntaMensaje(l[0], r)) sucio = true;
   else if (l[0] == 'X') { strlcpy(alerta, r, sizeof alerta); alertaHasta = millis() + 6000; ultimoUso = millis(); }   // aviso breve arriba
   else if (l[0] == 'N') { nLista = 0; actual = -1; sucio = true; }
   else if (l[0] == 'L') {                              // L i esActual nombre<tab>detalle
@@ -100,10 +101,10 @@ static void mensaje(char *l) {
   else if (l[0] == 'F') grabando = false;              // la Mac ya oyó el final de la frase
   else if (l[0] == 'C') { copia(oido, sizeof oido, r); grabando = false; cambia(COMPONE); }
   else if (l[0] == 'D') { grabando = false; if (modo == ESCUCHA || modo == COMPONE) cambia(REPRODUCTOR); }
-  else if (l[0] == 'E') { copia(aviso, sizeof aviso, r); avisoHasta = millis() + 4500; grabando = false; if (modo == RADIO) radio = R_LISTO; if (modo == ESCUCHA || modo == COMPONE || modo == LISTA) cambia(REPRODUCTOR); sucio = true; }
+  else if (l[0] == 'E') { copia(aviso, sizeof aviso, r); avisoHasta = millis() + 4500; grabando = false; if (modo == RADIO) radio = R_LISTO; preguntaFalla(); if (modo == ESCUCHA || modo == COMPONE || modo == LISTA) cambia(REPRODUCTOR); sucio = true; }
 }
 static void leeMac() {
-  static char l[400]; static int n;
+  static char l[4000]; static int n;
   while (Serial.available()) {
     char c = Serial.read();
     if (c == '\n') { l[n] = 0; if (n) mensaje(l); n = 0; } else if (c != '\r' && n < (int)sizeof l - 1) l[n++] = c;
@@ -163,6 +164,7 @@ static void ejecuta(const char *o) {
   else manda("%s", o);
 }
 static float fondoLista() { return max(0, nLista * FILA - (AL - CAB - 24)); }
+static char quienQ[24];                                 // de quién es la pregunta abierta
 static bool porManada;                                  // entraste al walkie-talkie desde La manada
 static void toque() {
   enum Gesto { NADA, VOLUMEN, LADO, RUEDA };    // VOLUMEN sirve igual en el planeta
@@ -176,12 +178,15 @@ static void toque() {
     if (g == NADA && max(abs(dx), abs(dy)) > 18) {       // ya no es un toque: es un gesto
       if (oprimido >= 0) { oprimido = -1; sucio = true; }
       if (abs(dx) > abs(dy)) g = LADO;
-      else { g = modo == LISTA ? RUEDA : VOLUMEN; y0 = y; }
+      else { g = modo == LISTA || modo == PREGUNTA ? RUEDA : VOLUMEN; y0 = y; }
       dy = y - y0;
     }
     if (g == VOLUMEN && conectado && (modo == REPRODUCTOR || modo == PLANETA)) {
       int v = constrain(v0 - dy * 100 / 240, 0, 100); volHasta = millis() + 1200;
       if (v != volumen) { volumen = v; manda("vol %d", v); }
+    } else if (g == RUEDA && modo == PREGUNTA && preguntaLista()) {
+      static float v; uint32_t h = millis(); preguntaRueda(r0 - dy);
+      if (h > tAnt) { v = .6f * v + .4f * (yAnt - y) * 1000.f / (h - tAnt); tAnt = h; yAnt = y; } impulso = v;
     } else if (g == RUEDA && modo == LISTA) {
       rollo = r0 - dy; float m = fondoLista(); if (rollo < 0) rollo /= 3; else if (rollo > m) rollo = m + (rollo - m) / 3;
       uint32_t h = millis(); if (h > tAnt) { impulso = .6f * impulso + .4f * (yAnt - y) * 1000.f / (h - tAnt); tAnt = h; yAnt = y; }
@@ -190,13 +195,13 @@ static void toque() {
     else if (g == LADO && vale && abs(dx) > 55) {
       if (dx < 0 && modo == REPRODUCTOR && conectado) { vale = false; rollo = impulso = 0; entra = 1; cambia(LISTA); manda("lista"); }
       else if (dx > 0 && modo == LISTA) { vale = false; cambia(REPRODUCTOR); }
-      else if (dx > 0 && (modo == REPRODUCTOR || modo >= PRONTO)) { vale = false; viaja(modo == RADIO && porManada ? MANADA : PLANETA); }
+      else if (dx > 0 && (modo == REPRODUCTOR || modo >= PRONTO)) { vale = false; viaja(modo == PREGUNTA || (modo == RADIO && porManada) ? MANADA : PLANETA); }
     }
   };
   while (xQueueReceive(dedos, &d, 0)) {
     ultimoUso = millis();
     if (d.baja) {
-      abajo = vale = destino < 0 && millis() - inicioModo > 250; if (abajo && modo == PLANETA) planetaAgarra(d.x); g = NADA; x0 = d.x; y0 = yAnt = d.y; v0 = volumen; r0 = rollo; impulso = 0; tAnt = millis();
+      abajo = vale = destino < 0 && millis() - inicioModo > 250; if (abajo && modo == PLANETA) planetaAgarra(d.x); g = NADA; x0 = d.x; y0 = yAnt = d.y; v0 = volumen; r0 = modo == PREGUNTA ? preguntaRollo() : rollo; impulso = 0; tAnt = millis();
       if (abajo && (oprimido = cual(d.x, d.y)) >= 0) { marca = millis(); sucio = true; }
     } else {
       if (modo == CALIBRA) calibra(d.x, d.y);
@@ -209,8 +214,9 @@ static void toque() {
         mueve(d.x, d.y);
         if (modo == PLANETA) {
           if (g == LADO) planetaSuelta(); else if (!vale) {} else if (g == NADA) { cual_ = planetaActual(); manda("lugar %d", cual_); porManada = false; viaja(PUERTA[cual_]); }
-        } else if (g == NADA && modo == MANADA) { if (manadaToca(d.x, d.y)) { cual_ = 2; porManada = true; if (radio == R_RESPONDE) radio = R_LISTO; viaja(RADIO); } }
+        } else if (g == NADA && modo == MANADA) { if (!manadaToca(d.x, d.y)) {} else if (ag[sel].est == 'n') { cual_ = 1; strlcpy(quienQ, ag[sel].id, sizeof quienQ); viaja(PREGUNTA); } else { cual_ = 2; porManada = true; if (radio == R_RESPONDE) radio = R_LISTO; viaja(RADIO); } }
         else if (g == NADA && modo == GASTO) gastoToca(d.x, d.y);
+        else if (modo == PREGUNTA) { if (g == NADA && preguntaToca(d.x, d.y)) manda("contesta %s %d", claveQ, elegida); else if (g == RUEDA) preguntaSuelta(impulso); impulso = 0; }
         else if (g == NADA && modo == RADIO) {
           if (radio == R_CONFIRMA) { manda("anula"); radio = R_LISTO; strlcpy(aviso, "Cancelado, no se envió", sizeof aviso); avisoHasta = millis() + 2000; }
           else if (radio == R_RESPONDE) radio = R_LISTO;
@@ -391,7 +397,11 @@ static void pantallaLista(uint32_t ms, float dt) {
 }
 static void pantallaAgentes(uint32_t ms, float dt) {
   sucio = false;
-  if (modo == MANADA) manadaDibuja(ms, dt); else if (modo == GASTO) gastoDibuja(ms, dt);
+  if (modo == PREGUNTA) {
+    if (destino < 0 && preguntaTermino(ms)) viaja(MANADA);
+    if (conectado && preguntaPide(ms)) manda("mira %s", quienQ);
+    preguntaDibuja(ms, dt, dedoAbajo);
+  } else if (modo == MANADA) manadaDibuja(ms, dt); else if (modo == GASTO) gastoDibuja(ms, dt);
   else radioDibuja(ms, nivelVoz, oido, aviso[0] && (int32_t)(avisoHasta - millis()) > 0 ? aviso : nullptr);
   marco(ms, dt); uint32_t a = micros(); envia(0, AL); usEnvio += micros() - a;
 }
@@ -405,7 +415,7 @@ static void pantallaCalibra(uint32_t ms) {
 }
 
 void setup() {
-  Serial.setRxBufferSize(4096); Serial.setTxBufferSize(8192);
+  Serial.setRxBufferSize(8192); Serial.setTxBufferSize(8192);
   Serial.begin(115200); Serial.setTxTimeoutMs(20);
   puerto = xSemaphoreCreateMutex();
   lista = (Cancion *)ps_calloc(MAXL, sizeof(Cancion));

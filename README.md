@@ -64,10 +64,12 @@ Los sprites se regeneran con `uv run herramientas/manada.py` y luego `uv run her
 
 ## La manada, el walkie-talkie y tu consumo
 
-- **La manada**: cada agente abierto en Gentle Shell es una capibara y sus subagentes son sus crías. Toca a la vecina para enfocarla y la tarjeta para hablarle. Si alguien te necesita, termina o falla, sale un aviso arriba. Las preguntas se contestan en la app.
+- **La manada**: cada agente abierto en Gentle Shell es una capibara y sus subagentes son sus crías. Toca a la vecina para enfocarla y la tarjeta para hablarle. Si alguien te necesita, termina o falla, sale un aviso arriba. Si te hace una pregunta, la tarjeta la abre completa: elige una opción y confirma con ✓. Las que piden escribir, traen más de 12 opciones o no caben completas se contestan en la app.
 - **Walkie-talkie**: mantén el dedo, habla y suelta. Verás el texto 4 segundos por si quieres cancelar (toca); mover mucho el dedo mientras hablas también cancela. El mensaje **gasta tokens** del agente. Si está trabajando, lo lee en su siguiente paso.
 - **Tu consumo**: costo y tokens de hoy, 7 y 30 días, y cuánto llevas de los límites de tu plan. El costo es el precio de lista estimado por Gentle Shell; "fuera de tu plan" es lo que gastaron proveedores sin límites de suscripción conocidos. Solo se leen números de `~/.gentle-shell/agent/sessions`, nunca el texto.
 
 `puente/manada.py` habla con `gentle-shell-server stdio`, el canal local de la propia app (protocolo 1). No arranca el servidor; una actualización podría cambiarlo.
 
-A la placa: `g` y `G` agentes, `B` avance del walkie-talkie, `U` totales, `V` barras, `W` límites, `X` aviso. De la placa: `habla id`, `suelta`, `anula`.
+A la placa: `g` y `G` agentes, `B` avance del walkie-talkie, `U` totales, `V` barras, `W` límites, `X` aviso, `Q` pregunta, `O` cada opción. De la placa: `habla id`, `suelta`, `anula`, `mira id`, `deja`, `contesta clave n`.
+
+La clave resume el texto exacto de la pregunta: si cambia mientras la lees, la respuesta no se envía.

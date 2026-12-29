@@ -3,7 +3,7 @@
 Usa el relevo local de gentle-shell-server (`stdio`), el mismo canal que usa la app. No arranca el
 servidor, no abre conversaciones y solo escribe a un agente cuando se lo pides desde el walkie-talkie.
 """
-import datetime, json, os, queue, subprocess, threading, time
+import datetime, hashlib, json, os, queue, subprocess, threading, time
 from pathlib import Path
 
 SERVIDOR = os.environ.get("GENTLE_SERVER") or "/Applications/Gentle Shell.app/Contents/MacOS/gentle-shell-server"
@@ -26,7 +26,7 @@ class Manada:
     def __init__(self, di):
         self.di, self.agentes, self.vivo = di, None, False
         self.p, self.cerrojo, self.avisos = None, threading.Lock(), queue.Queue()
-        self.vistos, self.crias, self.charla, self.plan, self.pregunta, self.prox = {}, {}, None, None, None, 0
+        self.vistos, self.crias, self.charla, self.plan, self.pregunta, self.prox = {}, {}, None, None, None, 0; self.contestada = None
         threading.Thread(target=self._corre, daemon=True).start()
         threading.Thread(target=self._cuida, daemon=True).start()
 
@@ -58,7 +58,7 @@ class Manada:
                     self.vivo = True; self._di(type="list")
                 elif t == "refused": return
                 elif t == "sessions": self.agentes = [s for s in m.get("sessions", []) if not s.get("closed")]
-                else: self._charla(m); self._plan(m)
+                else: self._respuesta(m); self._charla(m); self._plan(m)
         finally:
             self.p.kill(); self.p.wait()
 
@@ -73,7 +73,7 @@ class Manada:
             if e == "working": v["trabajo"] = True
             carpeta = Path(s.get("cwd") or "").name; det = carpeta and "en " + carpeta
             q = s.get("question") or {}
-            if e == "waiting": est, lin, det = NECESITA, "Te necesita", plano(q.get("title")) + (" " + plano(q["message"]) if q.get("message") else "") or "Tiene una pregunta"
+            if e == "waiting": est, lin, det = NECESITA, "Te necesita · toca aquí", plano(q.get("title")) + (" " + plano(q["message"]) if q.get("message") else "") or "Tiene una pregunta"
             elif e == "error": est, lin, det = FALLO, "Algo falló", plano(s.get("error")) or det
             elif e == "working": est, lin = TRABAJA, "Trabaja hace " + hace(hace_)
             elif not s.get("hibernated") and v["trabajo"] and hace_ < 180: est, lin = TERMINO, "¡Terminó!"
@@ -90,11 +90,42 @@ class Manada:
 
     def nombre(self, i): return next((plano(s.get("title")) for s in self.agentes or [] if s["id"] == i), "")
 
+    # ---- preguntas
+    def cuestion(self, i):
+        """(clave, botones, opciones, texto) de la pregunta abierta de ese agente, o None. La clave cambia si cambia una letra."""
+        s = next((s for s in self.agentes or [] if s["id"] == i), None); q = (s or {}).get("question")
+        if not q or s.get("state") != "waiting" or not q.get("id"): return None
+        op = ["Sí", "No"] if q.get("method") == "confirm" else [o for o in q.get("options") or []] if q.get("method") == "select" else []
+        renglon = lambda t: "\1".join(" ".join(l.split()) for l in str(t or "").strip().splitlines())
+        texto = "\1".join(t for t in (renglon(q.get("title")), renglon(q.get("message"))) if t); vis = [renglon(o) for o in op]
+        cabe = not q.get("cut") and 0 < len(op) <= 12 and len(texto.encode()) < 2900 and all(isinstance(o, str) and o and len(v.encode()) < 400 for o, v in zip(op, vis))
+        return hashlib.sha256(json.dumps([i, q], sort_keys=True).encode()).hexdigest()[:10], cabe, vis if cabe else [], texto
+
+    def contesta(self, i, clave, n):
+        """Manda la opción n, solo si la pregunta sigue siendo exactamente la que se leyó en la placa."""
+        s = next((s for s in self.agentes or [] if s["id"] == i), None); c = self.cuestion(i)
+        if not c or c[0] != clave or not c[1] or not 0 <= n < len(c[2]): return False
+        q = s["question"]; r = {"confirmed": n == 0} if q["method"] == "confirm" else {"value": q["options"][n]}
+        self.contestada = [i, clave, q["id"], ""]
+        return self._di(type="answer", session=i, id=q["id"], **r)
+
+    def _respuesta(self, m):
+        c = self.contestada
+        if c and m.get("type") == "error" and m.get("id") == c[2]: c[3] = "no"
+
+    def quedo(self):
+        """True si la respuesta entró, False si la rechazaron, None si aún no se sabe."""
+        c = self.contestada
+        if not c: return None
+        if c[3]: self.contestada = None; return False
+        a = self.cuestion(c[0])
+        if self.agentes is not None and (not a or a[0] != c[1]): self.contestada = None; return True
+
     # ---- walkie-talkie
     def puede(self, i):
         s = next((s for s in self.agentes or [] if s["id"] == i), None)
         if not s: return "Ese agente ya no está abierto"
-        if s.get("state") == "waiting": return "Primero contesta su pregunta en Gentle Shell"
+        if s.get("state") == "waiting": return "Primero contesta su pregunta en La manada"
         if s.get("state") == "error": return "Ese agente se detuvo por un error"
         if self.charla: return "Aún espero la respuesta anterior"
 

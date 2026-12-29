@@ -361,12 +361,13 @@ void textoCorto(const Fuente &f, const char *s, int x, int y, uint16_t c, int ma
 }
 int textoLineas(const Fuente &f, const char *s, int y, int salto, uint16_t c, int maximo, int lineas, bool dibuja) {
   int n = 0;
-  while (*s && n < lineas) {
-    int t = strlen(s), k = cabe(f, s, t, maximo), e = k;
+  while (*s && n < lineas) {                             // \1 marca un salto de línea del texto original
+    int t = strcspn(s, "\1"); if (!t) { s++; n++; continue; }
+    int k = cabe(f, s, t, maximo), e = k;
     if (k < t) { while (e > 0 && s[e] != ' ') e--; if (!e) e = k; }
     if (!e) break;
-    if (dibuja) { if (n == lineas - 1 && k < t) { textoCentrado(f, s, y + n * salto, c, maximo); return lineas; } linea(f, s, e, y + n * salto, c, maximo, false); }
-    s += e; while (*s == ' ') s++; n++;
+    if (dibuja && y + n * salto > -40 && y + n * salto < AL) { if (n == lineas - 1 && k < t) { textoCentrado(f, s, y + n * salto, c, maximo); return lineas; } linea(f, s, e, y + n * salto, c, maximo, false); }
+    s += e; while (*s == ' ') s++; if (*s == 1) s++; n++;
   }
   return n;
 }
