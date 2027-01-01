@@ -44,6 +44,14 @@ A la placa: `g` y `G` agentes, `B` avance del walkie-talkie, `U` totales, `V` ba
 
 La clave resume el texto exacto de la pregunta: si cambia mientras la lees, la respuesta no se envía.
 
+## Voz
+
+La Mac hace la voz (`puente/voz.py`: `say`, tono más agudo, sin graves) y la manda comprimida: 16 kHz, IMA ADPCM, 40 ms por renglón. `RI` empieza, `R datos`, `RF` termina, `RX` calla. De la placa: `silencio` (la callaron), `voz 0/1` (el botón) y `voz lista` con la cuenta de renglones dañados. Cada renglón trae su punto de partida: si uno se pierde, los demás suenan bien.
+
+Sin comprimir, el USB perdía renglones. La bocina usa el mismo ES8311 del micrófono y su amplificador es el pin 46; solo se prende mientras habla.
+
+Solo se leen las primeras frases (`hablable`), sin código, tablas ni ligas. Mientras habla, la música baja al 30 %. Si la interrumpes hablando, los primeros 200 ms de tu mensaje van en silencio para que no se cuele su voz.
+
 ## WiFi
 
 - `placa/src/enlace.cpp` es quien llama; `puente/red.py` espera en el puerto 47815. Por ahí viajan los mismos mensajes que por USB, más `~` cada 3 s como latido.

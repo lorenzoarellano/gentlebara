@@ -26,7 +26,7 @@ class Manada:
     def __init__(self, di):
         self.di, self.agentes, self.vivo = di, None, False
         self.p, self.cerrojo, self.avisos = None, threading.Lock(), queue.Queue()
-        self.vistos, self.crias, self.charla, self.plan, self.pregunta, self.prox = {}, {}, None, None, None, 0; self.contestada = None; self.oido = self.latido = 0
+        self.vistos, self.crias, self.charla, self.plan, self.pregunta, self.prox = {}, {}, None, None, None, 0; self.contestada = None; self.dijo = ""; self.oido = self.latido = 0
         threading.Thread(target=self._corre, daemon=True).start()
         threading.Thread(target=self._cuida, daemon=True).start()
 
@@ -161,7 +161,7 @@ class Manada:
             c["paso"], c["sale"] = "entra", t + 30
             if not self._di(type="attach", session=c["id"]): self._fin("E", "No hay conexión con Gentle Shell")
         elif c and c["paso"] in ("entra", "manda") and t > c["sale"]: self._fin("E", "El agente no contestó, revisa la app")
-        elif c and c["paso"] == "espera" and t > c["sale"]: self._fin("3", "Sigue trabajando. Míralo en la app")
+        elif c and c["paso"] == "espera" and t > c["sale"]: self.dijo = ""; self._fin("3", "Sigue trabajando. Míralo en la app")
         if self.pregunta and t > self.pregunta[1]: self._suelta()
         if self.vivo and not c and not self.pregunta and t > self.prox:      # límites del plan: cada 5 minutos
             # solo con uso reciente (o la primera vez): conectarse a uno inactivo no lo dejaría dormir
@@ -184,7 +184,7 @@ class Manada:
             x = r["message"].get("content")
             d = x if isinstance(x, str) else " ".join(p.get("text", "") for p in x or [] if p.get("type") == "text")
             if d.strip(): c["dijo"] = d
-        elif t == "event" and r.get("type") == "agent_settled" and c["paso"] == "espera": self._fin("3", plano(c["dijo"].replace("*", "").replace("`", "")) or "Listo")
+        elif t == "event" and r.get("type") == "agent_settled" and c["paso"] == "espera": self.dijo = c["dijo"]; self._fin("3", plano(c["dijo"].replace("*", "").replace("`", "")) or "Listo")
         elif t in ("detached", "error"): self._fin("E", "Se cerró ese agente" if t == "detached" else "No pude entregar el mensaje")
 
     # ---- límites de la suscripción

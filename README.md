@@ -108,7 +108,10 @@ Si dice `state = running` y `Gentlebara conectado`, ya está. macOS puede avisar
 | Deslizar a los lados en el planeta | Cambia de lugar |
 | Tocar en el planeta | Entra |
 | Deslizar a la derecha | Regresa |
-| Deslizar hacia abajo | Baja la cortina: volumen, brillo, silencio, música, WiFi, avisos, giro fijo y linterna |
+| Deslizar hacia abajo | Baja la cortina: volumen, brillo, voz, música, WiFi, avisos, giro fijo y linterna |
+| Tocar la bocinita del volumen | Silencia la música; otro toque la regresa |
+| Botón Voz de la cortina | Prende o apaga que lea en voz alta las respuestas del walkie-talkie |
+| Tocar la pantalla mientras lee una respuesta | La calla |
 | Deslizar hacia arriba en la cortina | La cierra |
 | Deslizar a la izquierda en el reproductor | Tus canciones |
 | Deslizar a la izquierda en La manada | Siguiente agente |
@@ -121,7 +124,9 @@ Muestra hasta 8 agentes. Las preguntas que piden escribir, traen más de 12 opci
 
 ![Diagrama: el ESP32-S3 recibe el toque y la voz, usa la memoria, dibuja en la pantalla y se comunica con la Mac por USB-C](docs/placa.svg)
 
-La placa también trae batería opcional, bocina, reloj y sensor de movimiento; Gentlebara todavía no los usa.
+Cuando un agente te responde, tu Mac convierte las primeras frases en voz y la placa las dice por su bocina. Se hace sin internet, con Paulina, una voz de macOS. Para oírla: `uv run herramientas/oir_voz.py "Hola"`.
+
+La placa también acepta una batería opcional; Gentlebara todavía no la usa.
 
 ```mermaid
 flowchart LR

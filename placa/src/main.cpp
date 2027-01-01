@@ -13,6 +13,7 @@
 #include "enlace.h"
 #include "agitar.h"
 #include "tutorial.h"
+#include "voz.h"
 
 enum Modo { REPRODUCTOR, ESCUCHA, COMPONE, LISTA, CALIBRA, INICIO, PLANETA, PRONTO, MANADA, RADIO, GASTO, PREGUNTA, TUTOR };
 static const Modo PUERTA[LUGARES] = {REPRODUCTOR, MANADA, RADIO, GASTO, PRONTO};   // adónde lleva cada lugar
@@ -22,7 +23,7 @@ static int volumen = 35; static float bpm = 90;
 static char titulo[128] = "Gentlebara", info[96] = "", oido[256] = "", aviso[96] = "", alerta[96] = "";
 static float meta[20], nivel[20];
 static uint32_t ultimoToque, ultimoMac, inicioModo, inicioAnim, volHasta, avisoHasta, alertaHasta, ultimoUso;
-static volatile bool grabando; static volatile float nivelVoz;
+static volatile bool grabando, pruebaEco; static volatile float nivelVoz;
 static SemaphoreHandle_t puerto;
 static volatile bool pruebaBoot, pwrToque, bootAbajo; static volatile uint32_t bootIni, bootToques;
 static volatile int giroPide; static int giroFijo = -1;  // hacia dónde está girada la placa
@@ -95,9 +96,10 @@ static void copia(char *d, size_t n, const char *s) {
   if (strncmp(d, s, n - 1)) { strlcpy(d, s, n); sucio = true; }
 }
 // ---- cortina de controles: baja con el dedo desde cualquier pantalla
-enum Pieza { VOLUMEN, BRILLO, SILENCIO, MUSICA, WIFI, AVISOS, GIRO, LINTERNA, PIEZAS };
-static bool cortina, cortinaVe, cortinaNueva, linterna, avisos = true; static float cortinaH, cortinaA; static int agarrada = -1;      // cortinaH: hasta dónde bajó; cortinaA: adónde va
+enum Pieza { VOLUMEN, BRILLO, VOZ, MUSICA, WIFI, AVISOS, GIRO, LINTERNA, PIEZAS };
+static bool cortina, cortinaVe, cortinaNueva, linterna, avisos = true, vozSi = true; static float cortinaH, cortinaA; static int agarrada = -1;      // cortinaH: hasta dónde bajó; cortinaA: adónde va
 static int brilloMax = 208, traba = -1, volAntes = 35; static uint32_t linternaIni;
+static void silencia() { if (vozAbierta()) { vozCalla(); manda("silencio"); } }
 static void cortinaQuita() { if (cortina) { cortina = false; agarrada = -1; sucio = true; inicioModo = millis(); } linterna = false; }
 
 static void mensaje(char *l) {
@@ -106,14 +108,16 @@ static void mensaje(char *l) {
   ultimoMac = millis();
   if (l[0] == 'P') { captura(); return; }
   if (l[0] == 'Z') { pruebaX2 = pruebaY2 = 0; pruebaMs = 300; sscanf(l + 1, "%d %d %d %d %d", &pruebaX, &pruebaY, &pruebaX2, &pruebaMs, &pruebaY2); pruebaIni = millis(); return; }
-  if (l[0] == '?') { manda("hola gentlebara modo=%d pantalla=%d micro=%d mov=%d pwr=%d interna=%d psram=%u", modo, hayPantalla, hayMicro, hayMov, hayPwr, escenaInterna(), (unsigned)ESP.getFreePsram() / 1024); return; }
+  if (l[0] == '?') { manda("hola gentlebara modo=%d pantalla=%d micro=%d mov=%d pwr=%d interna=%d voz=%d psram=%u minimo=%u", modo, hayPantalla, hayMicro, hayMov, hayPwr, escenaInterna(), vozSi, (unsigned)ESP.getFreePsram() / 1024, (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024); return; }
   if (l[0] == 'Y') { inicioAjusta(strtoul(r, nullptr, 10)); return; }
   if (l[0] == 'M' && r[0] == 'B') { pruebaBoot = r[1] == '1'; return; }      // prueba: BOOT abajo o arriba
   if (l[0] == 'M' && r[0] == 'R') { giroFijo = atoi(r + 1); return; }         // prueba: orientación 0-3; -1, según el sensor
   if (l[0] == 'M' && r[0] == 'P') { pwrToque = true; return; }                // prueba: toque de PWR
   if (l[0] == 'M' && r[0] == 'T') { cortinaQuita(); destino = -1; iris(0, 0, -1, 0); tutorEmpieza(); if (r[1]) { leccion = constrain(atoi(r + 1), 0, L_FIN); pruebaSola = true; } return; }      // prueba: el tutorial; con número, desde ese paso y como si no hubiera Mac
+  if (l[0] == 'M' && r[0] == 'V') { pruebaEco = r[1] == '1'; microSensible(!pruebaEco); return; }      // prueba: oír su propia bocina
   if (l[0] == 'M' && r[0] == 'A') { agitada = true; return; }     // prueba: como si la agitaras
   if (l[0] == 'M') { float a, b; if (sscanf(l + 1, "%f %f", &a, &b) == 2) { inicioSimula(a, b); return; } Movimiento m; float a2, b2; inicioInclinacion(a2, b2); if (hayMov && movimientoLee(m)) manda("mov %.2f %.2f %.2f g  %.1f %.1f %.1f gps  incl %.2f %.2f", m.ax, m.ay, m.az, m.gx, m.gy, m.gz, a2, b2); else manda("mov sin sensor"); return; }
+  if (l[0] == 'R') { if (l[1] == 'I') { if (vozSi && !apagada && !grabando) vozAbre(); else manda("silencio"); } else if (l[1] == 'F') vozFin(); else if (l[1] == 'X') vozCalla(); else if (l[1] == ' ') vozLlega(r); return; }      // RI empieza, R audio, RF se acabó, RX cállate
   if (l[0] == 'S') {                                   // S tocando volumen bpm espectro(20 x 2 hex)
     int t, v, b, k = 0;
     if (sscanf(r, "%d %d %d %n", &t, &v, &b, &k) < 3 || !k) return;
@@ -155,12 +159,14 @@ static void leeMac() {
 static void tareaMicro(void *) {
   static int16_t m[640]; static uint8_t b[1800];
   for (;;) {
-    if (!grabando) { vTaskDelay(pdMS_TO_TICKS(20)); nivelVoz = 0; continue; }
+    static int tapa; if (grabando && vozAbierta()) { vozCalla(); tapa = 4; }      // la interrumpiste: se calla, y lo que aún se alcanza a oír de ella no entra en tu mensaje
+    if (!grabando && !pruebaEco) { vTaskDelay(pdMS_TO_TICKS(20)); nivelVoz = 0; continue; }
     int n = microLee(m, 640); if (n <= 0) { vTaskDelay(1); continue; }
+    if (tapa) { tapa--; memset(m, 0, sizeof m); }
     float s = 0; for (int i = 0; i < n; i++) s += (float)m[i] * m[i];
     nivelVoz = constrain((log10f(sqrtf(s / n) + 1) - 1.8f) / 1.8f, 0.f, 1.f);
     size_t t; mbedtls_base64_encode(b, sizeof b, &t, (uint8_t *)m, n * 2);
-    if (!grabando) continue;
+    if (!grabando && !pruebaEco) continue;
     escribe("A ", b, t);
   }
 }
@@ -237,13 +243,13 @@ static int cortinaDesde; static bool cortinaBaja;        // dónde empezó el de
 static void cortinaAbre(int y) { cortinaToma(); cortina = cortinaBaja = cortinaNueva = true; cortinaDesde = y; cortinaH = 1; cortinaA = 0; agarrada = -1; manda("cortina"); }
 struct Lugar { int x, y, w, h; };
 static Lugar pieza(int i) {                              // de pie: barras en renglones y 3 x 2 botones; acostada: las barras van lado a lado
-  if (i < SILENCIO) return AP ? Lugar{i ? 229 : 24, 26, 195, 66} : Lugar{24, i ? 104 : 28, 320, 64};
-  const int k = i - SILENCIO, c = k % 3, f = k / 3; return AP ? Lugar{24 + c * 137, 106 + f * 118, 126, 106} : Lugar{24 + c * 110, 182 + f * 116, 100, 104};
+  if (i < VOZ) return AP ? Lugar{i ? 229 : 24, 26, 195, 66} : Lugar{24, i ? 104 : 28, 320, 64};
+  const int k = i - VOZ, c = k % 3, f = k / 3; return AP ? Lugar{24 + c * 137, 106 + f * 118, 126, 106} : Lugar{24 + c * 110, 182 + f * 116, 100, 104};
 }
 static void ponVolumen(int v) { volHasta = millis() + 1200; if (v != volumen) { volumen = v; manda("vol %d", v); } }
 static void nota(const char *s) { strlcpy(alerta, s, sizeof alerta); alertaHasta = millis() + 2500; }
 static void toca(int i) {
-  if (i == SILENCIO) { if (!conectado) return nota("Conecta tu Mac"); if (volumen) { volAntes = volumen; ponVolumen(0); } else ponVolumen(max(volAntes, 5)); }
+  if (i == VOZ) { vozSi = !vozSi; if (!vozSi) silencia(); memo.putBool("voz", vozSi); manda("voz %d", vozSi); }
   else if (i == MUSICA) { if (!conectado) return nota("Conecta tu Mac"); manda("toggle"); }
   else if (i == WIFI) {
     if (enlaceEstado() == SIN_RED) return nota("Únelo desde tu Mac");
@@ -263,7 +269,7 @@ static void toqueCortina() {
     if (ms > tAnt) { vel = .6f * vel + .4f * (y - ultY) * 1000.f / (ms - tAnt); tAnt = ms; ultY = y; }
     if (cortinaBaja) { cortinaH = constrain((y - cortinaDesde) * 1.25f, 1.f, (float)AL); cortinaA = cortinaH; cortinaVe = true; return; }
     const int dx = x - x0, dy = y - y0;
-    if (!desliza && max(abs(dx), abs(dy)) > 14) { desliza = true; if (abs(dy) > abs(dx) || agarrada >= SILENCIO) agarrada = -1; }
+    if (!desliza && max(abs(dx), abs(dy)) > 14) { desliza = true; if (abs(dy) > abs(dx) || agarrada >= VOZ) agarrada = -1; }
     if (!desliza) return;
     if (agarrada >= 0) barra_(x); else { cortinaH = cortinaA = constrain(AL + dy * 1.1f, 1.f, (float)AL); cortinaVe = true; }
   };
@@ -277,7 +283,8 @@ static void toqueCortina() {
       if (cortinaBaja) { cortinaBaja = false; cortinaA = vel > 250 || (cortinaH > AL * .3f && vel > -250) ? AL : 0; }
       else if (abajo && desliza && agarrada < 0) cortinaA = vel < -250 || cortinaH < AL * .72f ? 0 : AL;
       else if (abajo && !desliza && agarrada < 0) { if (d.y > AL - 34) cortinaA = 0; }                 // tocar la rayita la cierra
-      else if (abajo && !desliza && agarrada >= SILENCIO) toca(agarrada);
+      else if (abajo && !desliza && agarrada >= VOZ) toca(agarrada);
+      else if (abajo && !desliza && agarrada == VOLUMEN && conectado && d.x < pieza(VOLUMEN).x + 62) { if (volumen) { volAntes = volumen; ponVolumen(0); } else ponVolumen(max(volAntes, 5)); }      // su bocinita: silencio
       else if (abajo && agarrada >= 0) barra_(d.x);
       if (agarrada == BRILLO) memo.putUChar("brillo", brilloMax);
       abajo = false; agarrada = -1; manda("toque %d %d %d ms", d.x, d.y, d.ms);
@@ -383,13 +390,13 @@ static void toque() {
         if (modo == INICIO) { if (g == NADA && vale) viaja(PLANETA); }
         else if (modo == PLANETA) {
           if (g == LADO) planetaSuelta(); else if (!vale) {} else if (g == NADA && d.y < 90) viaja(INICIO); else if (g == NADA) { cual_ = planetaActual(); manda("lugar %d", cual_); porManada = false; viaja(PUERTA[cual_]); }
-        } else if (g == NADA && modo == MANADA) { if (!manadaToca(d.x, d.y)) {} else if (ag[sel].est == 'n') { cual_ = 1; strlcpy(quienQ, ag[sel].id, sizeof quienQ); viaja(PREGUNTA); } else { cual_ = 2; porManada = true; if (radio == R_RESPONDE) radio = R_LISTO; viaja(RADIO); } }
+        } else if (g == NADA && modo == MANADA) { if (!manadaToca(d.x, d.y)) {} else if (ag[sel].est == 'n') { cual_ = 1; strlcpy(quienQ, ag[sel].id, sizeof quienQ); viaja(PREGUNTA); } else { cual_ = 2; porManada = true; if (radio == R_RESPONDE) radio = R_LISTO; silencia(); viaja(RADIO); } }
         else if (g == NADA && modo == GASTO) gastoToca(d.x, d.y);
         else if (g == NADA && vale && modo == PRONTO && d.y > (AP ? 296 : 356) && abs(d.x - AN / 2) < 124) tutorEmpieza();
         else if (modo == PREGUNTA) { if (g == NADA && preguntaToca(d.x, d.y)) manda("contesta %s %d", claveQ, elegida); else if (g == RUEDA) preguntaSuelta(impulso); impulso = 0; }
         else if (g == NADA && modo == RADIO) {
           if (radio == R_CONFIRMA) { manda("anula"); radio = R_LISTO; strlcpy(aviso, "Cancelado, no se envió", sizeof aviso); avisoHasta = millis() + 2000; }
-          else if (radio == R_RESPONDE) radio = R_LISTO;
+          else if (radio == R_RESPONDE) { radio = R_LISTO; silencia(); }
           else if (radio == R_LISTO && d.y < 70 && nAg > 1) sel = (sel + 1) % nAg;
         }
         else if (g == NADA && oprimido >= 0) ejecuta((modo == ESCUCHA ? DICTA : JUGAR)[oprimido].orden);
@@ -411,7 +418,7 @@ static void toque() {
 // ---- BOOT: un toque pausa o reanuda; mantenerlo es hablarle al agente elegido. PWR: prende o apaga la pantalla.
 static void botones() {
   static uint32_t toques; static bool usado, hablando; const uint32_t ms = millis();
-  if (pwrToque) { pwrToque = false; manda("pwr"); if (apagada) despierta(); else { cortinaQuita(); duerme(); } }
+  if (pwrToque) { pwrToque = false; manda("pwr"); if (apagada) despierta(); else { cortinaQuita(); silencia(); duerme(); } }
   if (apagaEn && (int32_t)(ms - apagaEn) > 0) { if ((int32_t)(ultimoToque - (apagaEn - 30000)) > 0) apagaEn = 0; else duerme(); }   // se prendió por un aviso y nadie vino
   if (toques != bootToques) {
     const bool uno = (bootToques - toques) & 1; toques = bootToques;
@@ -448,7 +455,7 @@ static void memoria() {
 static void sacudida() {
   if (agitada && modo == TUTOR && destino < 0) { agitada = false; if (leccion == L_AGITA) { despierta(); tutorBien(); } return; }
   if (!agitada || (destino >= 0 && destino != INICIO)) return;      // si va de camino a otra pantalla, espera a llegar
-  cortinaQuita(); despierta(); agitada = false; olvida = true; oprimido = -1; ultimoUso = ultimoToque = millis(); manda("agitada desde %d", modo);
+  cortinaQuita(); silencia(); despierta(); agitada = false; olvida = true; oprimido = -1; ultimoUso = ultimoToque = millis(); manda("agitada desde %d", modo);
   if (modo == ESCUCHA) { grabando = false; manda("cancel"); }
   else if (modo == RADIO && radio == R_HABLA) { grabando = false; radio = R_LISTO; manda("anula"); }
   paso = 0; viaja(INICIO);
@@ -523,10 +530,10 @@ static void pastilla() {
     rectangulo(24 + ox, 22, 320, 58, 29, AMBAR); rectangulo(26 + ox, 24, 316, 54, 27, CIRUELA); punto(52 + ox, 51, 7 + 2 * sinf(millis() * .008f), AMBAR, 1); textoCorto(F22, alerta, 72 + ox, 38, CREMA, 254); return;
   }
 }
-static bool prendida(int i) { return i == SILENCIO ? conectado && !volumen : i == MUSICA ? tocando : i == WIFI ? enlaceEstado() >= UNIDA : i == AVISOS ? avisos : i == GIRO && traba >= 0; }
+static bool prendida(int i) { return i == VOZ ? vozSi : i == MUSICA ? tocando : i == WIFI ? enlaceEstado() >= UNIDA : i == AVISOS ? avisos : i == GIRO && traba >= 0; }
 static void pintaPieza(int i) {
   const Lugar p = pieza(i); const uint16_t TINTA = rgb(0x2A0F20);
-  if (i < SILENCIO) {
+  if (i < VOZ) {
     const float f = i ? (brilloMax - 24) / 231.f : volumen / 100.f; const int lleno = max((float)p.h, p.w * f); vidrio(p.x, p.y, p.w, p.h, p.h / 2.f, false);
     const bool hay = i || conectado; if (hay && f > 0) rectangulo(p.x, p.y, lleno, p.h, p.h / 2.f, i ? CREMA : ACENTO);
     adorno(i ? I_SOL : volumen ? I_ALTA : I_MUDO, p.x + 34, p.y + p.h / 2, 1, 0, hay && f > 0 ? TINTA : CREMA, hay ? 1 : .5f);
@@ -534,11 +541,11 @@ static void pintaPieza(int i) {
     if (hay) { recorteTexto(0, orilla); texto(F22, v, x, y, TINTA); recorteTexto(orilla); texto(F22, v, x, y, CREMA); recorteTexto(); }      // contrasta con lo que tiene detrás
     return;
   }
-  static const char *const N[] = {"Silencio", "Música", "WiFi", "Avisos", "Giro fijo", "Linterna"};
-  const bool si = prendida(i), tenue = (i == WIFI && enlaceEstado() < BUSCA_RED) || (!conectado && i <= MUSICA);
-  const Masc &m = i == SILENCIO ? I_MUDO : i == MUSICA ? tocando ? I_PAUSA : I_PLAY : i == WIFI ? I_WIFI : i == AVISOS ? avisos ? I_CAMPANA : I_CALLA : i == GIRO ? si ? I_CANDADO : I_GIRO : I_LUZ;
+  static const char *const N[] = {"Voz", "Música", "WiFi", "Avisos", "Giro fijo", "Linterna"};
+  const bool si = prendida(i), tenue = (i == WIFI && enlaceEstado() < BUSCA_RED) || (!conectado && i == MUSICA);
+  const Masc &m = i == VOZ ? vozSi ? I_VOZ : I_SINVOZ : i == MUSICA ? tocando ? I_PAUSA : I_PLAY : i == WIFI ? I_WIFI : i == AVISOS ? avisos ? I_CAMPANA : I_CALLA : i == GIRO ? si ? I_CANDADO : I_GIRO : I_LUZ;
   const int s = agarrada == i ? 3 : 0; vidrio(p.x + s, p.y + s, p.w - 2 * s, p.h - 2 * s, 28, si);
-  adorno(m, p.x + p.w / 2, p.y + 38, s ? .92f : 1, 0, si ? TINTA : CREMA, tenue ? .5f : 1); columna(p.x + p.w / 2); textoCentrado(F22, i == WIFI && !si && !tenue ? "Busca…" : N[i - SILENCIO], p.y + 66, si ? TINTA : tenue ? SUAVE : CREMA, p.w - 6); columna();
+  adorno(m, p.x + p.w / 2, p.y + 38, s ? .92f : 1, 0, si ? TINTA : CREMA, tenue ? .5f : 1); columna(p.x + p.w / 2); textoCentrado(F22, i == WIFI && !si && !tenue ? "Busca…" : N[i - VOZ], p.y + 66, si ? TINTA : tenue ? SUAVE : CREMA, p.w - 6); columna();
 }
 // La cortina se arma completa una vez; después solo se rehacen los renglones que cambiaron, y al deslizarla solo se copia.
 static void pantallaCortina(float dt) {
@@ -546,7 +553,7 @@ static void pantallaCortina(float dt) {
   if (cortinaA != cortinaH) { cortinaH += (cortinaA - cortinaH) * min(1.f, dt * 15); if (fabsf(cortinaA - cortinaH) < 2) cortinaH = cortinaA; cortinaVe = true; }
   if (cortinaH <= 0 && !cortinaBaja) { cortinaQuita(); return; }
   for (int i = 0; i < PIEZAS; i++) {
-    const int f = (i == VOLUMEN ? volumen : i == BRILLO ? brilloMax : i == WIFI ? enlaceEstado() : prendida(i)) * 4 + conectado * 2 + (i >= SILENCIO && agarrada == i);
+    const int f = (i == VOLUMEN ? volumen : i == BRILLO ? brilloMax : i == WIFI ? enlaceEstado() : prendida(i)) * 4 + conectado * 2 + (i >= VOZ && agarrada == i);
     if (f != firma[i] || cortinaNueva) { firma[i] = f; const Lugar p = pieza(i); y0 = min(y0, p.y); y1 = max(y1, p.y + p.h); }
   }
   if (cortinaNueva) y0 = 0, y1 = AL;
@@ -701,7 +708,7 @@ void setup() {
   else modo = CALIBRA;
   if (modo == INICIO && !memo.getBool("tutor", false)) modo = TUTOR;      // la primera vez, o si se fue la luz a medio tutorial
   chipsInicia(); inicioReloj(); hayMov = movimientoInicia(); hayPwr = encendidoInicia(); pinMode(0, INPUT_PULLUP);
-  enlaceInicia(); hayPantalla = pantallaInicia(enlaceQuiere() ? FILAS_RED : FILAS_TODAS) && planetaInicia() && inicioInicia() && cortinaInicia(); brilloMax = memo.getUChar("brillo", 208); avisos = memo.getBool("avisos", true); traba = memo.getChar("traba", -1); giroPide = memo.getUChar("giro", 0) & 3; hayMicro = microInicia();
+  enlaceInicia(); hayPantalla = pantallaInicia(enlaceQuiere() ? FILAS_RED : FILAS_TODAS) && planetaInicia() && inicioInicia() && cortinaInicia(); brilloMax = memo.getUChar("brillo", 208); avisos = memo.getBool("avisos", true); vozSi = memo.getBool("voz", true); traba = memo.getChar("traba", -1); giroPide = memo.getUChar("giro", 0) & 3; hayMicro = microInicia(); vozInicia();
   secuencias();
   dedos = xQueueCreate(16, sizeof(Dedo));
   xTaskCreatePinnedToCore(tareaToque, "toque", 4096, nullptr, 4, nullptr, 0);
@@ -712,6 +719,7 @@ void loop() {
   static uint32_t ant = millis(), cuenta, desde;
   leeMac(); sacudida(); toque(); tutorPaso(); botones(); gira(); memoria();
   uint32_t ms = millis(); float dt = min(.1f, (ms - ant) / 1000.f); ant = ms;      // después de atender: ninguna espera empieza "en el futuro"
+  CuentaVoz cv; if (vozTermino(cv)) manda("voz lista %u ms, %u huecos, %u malos, %u llenos", (unsigned)(cv.bytes / 32), (unsigned)cv.huecos, (unsigned)cv.malos, (unsigned)cv.llenos);
   if (apagada) { delay(15); return; }
   if ((tocando && modo != INICIO) || modo == ESCUCHA || modo == COMPONE || grabando) ultimoUso = ms;
   uint8_t b = (int32_t)(ms - ultimoUso) > 120000 ? min(60, brilloMax) : linterna ? 255 : brilloMax;         // descansa la pantalla tras 2 min dormida

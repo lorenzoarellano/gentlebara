@@ -61,16 +61,24 @@ bool encendidoInicia() {
   return escribe(0x34, 0x41, v | 8) && escribe(0x34, 0x49, 8);
 }
 bool encendidoToque() { uint8_t v = 0; return lee(0x34, 0x49, &v, 1) && (v & 8) && escribe(0x34, 0x49, 8); }
-// ES8311: reloj de 4.096 MHz (16 kHz x 256), 16 bits, solo micrófono. Secuencia del controlador de Espressif.
+// ES8311: reloj de 4.096 MHz (16 kHz x 256), 16 bits, micrófono y bocina. Secuencia del controlador de Espressif.
 bool microInicia() {
   i2s.setPins(9, 45, 8, 10, 16);
   if (!i2s.begin(I2S_MODE_STD, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) return false;
   static const uint8_t R[][2] = {{0x00, 0x1F}, {0x00, 0x00}, {0x00, 0x80}, {0x01, 0x3F}, {0x02, 0x00}, {0x03, 0x10}, {0x04, 0x10}, {0x05, 0x00},
     {0x06, 0x03}, {0x07, 0x00}, {0x08, 0xFF}, {0x09, 0x0C}, {0x0A, 0x0C}, {0x0D, 0x01}, {0x0E, 0x02}, {0x12, 0x00}, {0x13, 0x10},
     {0x1C, 0x6A}, {0x37, 0x08}, {0x17, 0xD8}, {0x14, 0x1A}, {0x16, 0x07}};
+  bocina(false);
   for (auto &r : R) { if (!escribe(0x18, r[0], r[1])) return false; if (r[0] == 0) delay(20); }
-  return true;
+  bocinaVolumen(90); return true;
 }
+constexpr int AMPLIFICADOR = 46;
+void bocina(bool si) { pinMode(AMPLIFICADOR, OUTPUT); digitalWrite(AMPLIFICADOR, si); }
+void bocinaVolumen(int v) { escribe(0x18, 0x32, v <= 0 ? 0 : 0x80 + constrain(v, 1, 100) * 0x3F / 100); }      // 0xBF: tal como llega, sin subirle
+void bocinaToca(const int16_t *m, int n) {
+  static int16_t e[320]; while (n > 0) { const int q = min(n, 160); for (int i = 0; i < q; i++) e[i * 2] = e[i * 2 + 1] = m[i]; i2s.write((const uint8_t *)e, q * 4); m += q; n -= q; }
+}
+void microSensible(bool si) { escribe(0x18, 0x14, si ? 0x1A : 0x10); escribe(0x18, 0x16, si ? 7 : 1); }
 int microLee(int16_t *mono, int n) {
   static int16_t est[640]; int hechas = 0;
   while (hechas < n) {

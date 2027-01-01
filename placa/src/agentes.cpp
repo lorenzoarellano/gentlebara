@@ -1,4 +1,5 @@
 #pragma GCC optimize("O3")
+#include "voz.h"
 #include "agentes.h"
 #include "planeta.h"
 Agente ag[8]; int nAg = -1, sel; Radio radio; char dicho[400], para[64];
@@ -91,7 +92,9 @@ void radioDibuja(uint32_t ms, float voz, const char *oido, const char *aviso) {
     float f = t * (on ? .8f : .25f) + i / 3.f; f -= floorf(f);
     for (int k = 0; k < 26; k++) { float a = k * TWO_PI / 26 + i * .12f + t * .1f, x = ox + cosf(a) * (70 + f * 100); int y = oy + sinf(a) * (70 + f * 100); if (y < piso - 6 && y > 54 && x > 12 && (!AP || x < 236)) punto(x, y, on ? 2.4f + voz * 3 : 2, c, (1 - f) * (on ? .95f : .45f)); }
   }
-  tira(on ? T_R_TE_ESCUCHA : radio == R_RESPONDE ? T_R_HABLA : T_R_LISTA, q, gx, piso, false); rectangulo(AP ? 24 : 64, piso - 2, AP ? 196 : 240, 6, 3, CREMA);
+  static int boca; static uint32_t tBoca; const bool dice = radio == R_RESPONDE && vozSuena();      // hablando en voz alta, la boca se mueve solo cuando suena
+  if (!dice) boca = q; else if (ms - tBoca > 80) { tBoca = ms; if (nivelHabla > .1f) boca = (boca + 1) % 12; }
+  tira(on ? T_R_TE_ESCUCHA : radio == R_RESPONDE ? T_R_HABLA : T_R_LISTA, boca, gx, piso, false); rectangulo(AP ? 24 : 64, piso - 2, AP ? 196 : 240, 6, 3, CREMA);
   columna(AP ? 329 : 184); struct Regresa { ~Regresa() { columna(); } } regresa;
   if (radio == R_RESPONDE) { const int n = textoLineas(F22, dicho, 0, 28, 0, w, cabe, false); textoLineas(F22, dicho, (AP ? 72 : 264) + (cabe - n) * 14, 28, CREMA, w, cabe, true); return; }
   const char *T[] = {"Mantén el dedo y habla", "Te escucho", "Un momento", "¿Lo envío?", "Mensaje entregado"};

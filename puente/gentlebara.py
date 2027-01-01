@@ -15,7 +15,7 @@ import argparse, base64, contextlib, fcntl, json, logging, logging.handlers, os,
 from multiprocessing.connection import Client
 from pathlib import Path
 
-import red
+import red, voz
 import serial
 from serial.tools import list_ports
 
@@ -129,10 +129,12 @@ class Puente:
         self.oido = None; self.oyendo = self.enviar = self.pausada = False
         self.vol = None; self.titulo = None; self.fin = queue.Queue(); self.fotos = {}; self.lados = (368, 448); self.foto = None; self.vivo = True; self.ya = False; self.can = Canciones(); self.estilo = None; self.listar = True
         self.para = None; self.antes = {}; self.sale = {}   # para: agente al que le hablas
+        self.turno = threading.Lock(); self.boca = voz.Boca(self.manda, di); self.voz = True; self.baja = None      # baja: el volumen que tenía la música antes de hablar
         self.mira = self.vista = None                    # mira: de quién es la pregunta abierta en la placa
         threading.Thread(target=self._lee, daemon=True).start()
 
-    def manda(self, l): self.s.write((l + "\n").encode())
+    def manda(self, l):
+        with self.turno: self.s.write((l + "\n").encode())      # la voz se manda desde otro hilo
 
     def _lee(self):
         b = b""
@@ -156,11 +158,15 @@ class Puente:
         if l.startswith(b"I "): return self._foto(l)
         o = l.decode(errors="replace")
         if o.startswith("vol "): self.vol = int(o[4:]); return
+        if o.startswith("hola"): self.voz = "voz=0" not in o
         if o.startswith(("fps", "hola")):
             if ARGS.consola: di("placa:", o)
             return
         if not (LIBRO and (o.startswith("toque") or len(o) > 90)): di("placa:", o)      # una línea larga y suelta es voz cortada: no se guarda
         if o.startswith(("toque", "calibra")): return
+        if o.startswith("voz lista"): return self.boca.lista()
+        if o in ("voz 0", "voz 1"): self.voz = o == "voz 1"
+        if o in ("voz 0", "silencio", "rec") or o.startswith("habla "): self.boca.calla()
         self.ya = True                                   # refresca la placa de inmediato
         if o == "lista": self.listar = True; return
         if o.startswith("pon "):
@@ -209,6 +215,17 @@ class Puente:
 
     def sigue(self):
         if self.pausada: self.m.pide("play"); self.pausada = False
+
+    def musica_baja(self, e):
+        """Mientras habla, la música suena de fondo; al terminar vuelve a como estaba."""
+        v = e["volume"]
+        if self.boca.suena and self.baja is None and e["playing"] and v > .02: self.baja = v, v * .3; self.m.pide("set_volume", volume=v * .3)
+        elif not self.boca.suena and self.baja: self.musica_sube(v)
+        return self.baja[0] if self.baja else v
+
+    def musica_sube(self, v=None):
+        (antes, puse), self.baja = self.baja, None
+        if v is None or abs(v - puse) < .02: self.m.pide("set_volume", volume=antes)      # si alguien la movió mientras, se respeta
 
     def calla(self):
         if self.oyendo: self.oyendo = False; self.manda("F"); self.oido.cierra()
@@ -287,6 +304,7 @@ class Puente:
         while not MANADA.avisos.empty():
             est, x = MANADA.avisos.get(); di("walkie-talkie:", {"2": "entregado", "3": "respuesta recibida", "E": x}[est])
             if est == "3": self.antes["voz"] = t; self.manda("X Te respondieron en el walkie-talkie")
+            if est == "3" and self.voz and not self.oido: self.boca.dice(voz.hablable(MANADA.dijo or x))
             self.manda(f"E {x}" if est == "E" else f"B {est} {corta(x, 350)}")
 
     def corre(self, consola):
@@ -311,15 +329,15 @@ class Puente:
                 else: self.manda("E No pude crear esa música")
             if (t := time.monotonic()) > man: man = t + .5; self.manada(t)
             if t > hora: hora = t + 20; self.manda(f"Y {int(time.time() + time.localtime().tm_gmtoff + .5)}")   # la hora local de la Mac
-            if self.vol is not None: v, self.vol = self.vol, None; self.m.pide("set_volume", volume=v / 100)
+            if self.vol is not None: v, self.vol = self.vol, None; self.baja = None; self.m.pide("set_volume", volume=v / 100)
             t = time.monotonic()
             if t < prox and not self.ya: continue
             self.ya = False
             e = self.m.pide("state", bands=BARRAS)
             if e:
-                est = e["now"]["style"]; self.nota(e["style"]); toca = e["playing"]
+                vol = self.musica_baja(e); est = e["now"]["style"]; self.nota(e["style"]); toca = e["playing"]
                 esp = "".join("%02x" % int(max(0, min(1, x)) * 255) for x in (e.get("spectrum") or [0] * BARRAS))
-                self.manda(f"S {int(toca)} {round(e['volume'] * 100)} {round(est['bpm'])} {esp}")
+                self.manda(f"S {int(toca)} {round(vol * 100)} {round(est['bpm'])} {esp}")
                 titulo = f"T {corta(est['name'], 120)}\t{corta(est['genre'], 60)} · {round(est['bpm'])} bpm"
             else:
                 toca = False; self.manda("S 0 0 90 " + "00" * BARRAS); titulo = "T Gentlebara\ttoca para empezar"
@@ -387,6 +405,8 @@ try:
         finally:
             if p:
                 p.vivo = False
+                p.boca.calla()
+                if p.baja: p.musica_sube()
                 if p.oido: p.oido.mata()
                 p.sigue()
 except KeyboardInterrupt: di("hasta luego")
