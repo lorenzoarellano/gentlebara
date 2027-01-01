@@ -12,10 +12,13 @@ static void pasa(Fase f) { fase = f; desde = millis(); }
 void preguntaAbre() { pasa(CARGA); claveQ[0] = 0; pedida = 0; rollo = impulso = 0; }
 float preguntaRollo() { return rollo; }
 bool preguntaLista() { return fase == LEE; }
+void preguntaMide() {
+  lineasC = textoLineas(F22, cuerpo, 0, LETRA, 0, AN - 64, 200, false);
+  for (int i = 0; i < nO; i++) altoO[i] = textoLineas(F22, op[i], 0, LETRA, 0, AN - 92, 20, false) * LETRA + 30;
+}
 static void completa() {
   strcpy(claveQ, cClave); strcpy(quien, cQuien); strcpy(cuerpo, cCuerpo); nO = cN; botones = cBotones; rollo = impulso = 0;
-  lineasC = textoLineas(F22, cuerpo, 0, LETRA, 0, 304, 200, false);
-  for (int i = 0; i < nO; i++) altoO[i] = textoLineas(F22, op[i], 0, LETRA, 0, 276, 20, false) * LETRA + 30;
+  preguntaMide();
   pasa(LEE);
 }
 bool preguntaMensaje(char tipo, char *r) {
@@ -47,14 +50,14 @@ void preguntaRueda(float r) { float m = fondo(); rollo = r < 0 ? r / 3 : r > m ?
 void preguntaSuelta(float v) { impulso = v; }
 bool preguntaToca(int x, int y) {
   if (fase == LEE && botones && y >= CABEZA) { for (int i = 0; i < nO; i++) { int o = opcionY(i); if (y >= o && y < o + altoO[i]) { elegida = i; pasa(CONFIRMA); break; } } }
-  else if (fase == CONFIRMA && millis() - desde > 700 && y > 320) {          // la espera evita confirmar con un doble toque
-    if (x < 184) { pasa(LEE); return false; }
+  else if (fase == CONFIRMA && millis() - desde > 700 && (AP ? x > 300 : y > 320)) {          // la espera evita confirmar con un doble toque
+    if (AP ? y > 184 : x < 184) { pasa(LEE); return false; }
     pasa(ENVIA); return true;
   }
   return false;
 }
 static void centro(uint32_t ms, const Tira &t, const char *a, const char *b, uint16_t c) {
-  tira(t, ms / 95 % 12, 180, 226, false); rectangulo(64, 224, 240, 6, 3, CREMA); textoCentrado(F28, a, 250, c); textoDosLineas(F22, b, 292, LETRA, SUAVE, 300);
+  tira(t, ms / 95 % 12, AN / 2 - 4, 226, false); rectangulo(AN / 2 - 120, 224, 240, 6, 3, CREMA); textoCentrado(F28, a, 250, c); textoDosLineas(F22, b, 292, LETRA, SUAVE, AN - 68);
 }
 void preguntaDibuja(uint32_t ms, float dt, bool dedo) {
   limpia(0, AL);
@@ -62,6 +65,12 @@ void preguntaDibuja(uint32_t ms, float dt, bool dedo) {
   if (fase == ENVIA) return centro(ms, T_G_LISTA, "Enviando", quien, CREMA);
   if (fase == HECHO) return centro(ms, T_G_TERMINO, "Respuesta enviada", quien, MENTA);
   if (fase == NO_ESTA) return centro(ms, T_G_LISTA, "Ya no hace falta", "Esa pregunta ya se contestó o cambió", CREMA);
+  if (fase == CONFIRMA && AP) {                         // acostada: la respuesta a la izquierda; Sí arriba y No abajo, a la derecha
+    const int n = min(9, textoLineas(F22, op[elegida], 0, LETRA, 0, 264, 20, false)); textoCentrado(F28, "¿Contesto esto?", 22, CREMA); columna(164);
+    if (n <= 3) { tira(T_G_TE_NECESITA, ms / 95 % 12, 160, 220, false); rectangulo(44, 218, 240, 6, 3, CREMA); }
+    textoLineas(F22, op[elegida], n <= 3 ? 238 + (3 - n) * 14 : 70 + (9 - n) * 14, LETRA, ACENTO, 264, 9, true); columna();
+    boton(B_SI, 318, 72, ms - desde <= 700); boton(B_NO, 318, 196, false); return;
+  }
   if (fase == CONFIRMA) {
     const int n = textoLineas(F22, op[elegida], 0, LETRA, 0, 300, 20, false); textoCentrado(F28, "¿Contesto esto?", 22, CREMA);
     if (n <= 3) { tira(T_G_TE_NECESITA, ms / 95 % 12, 180, 214, false); rectangulo(64, 212, 240, 6, 3, CREMA); }
@@ -73,12 +82,12 @@ void preguntaDibuja(uint32_t ms, float dt, bool dedo) {
     float q = constrain(rollo, 0.f, fondo()); if (fabsf(q - rollo) > .5f) { rollo += (q - rollo) * min(1.f, dt * 12); impulso *= .8f; } else rollo = q;
   }
   const int y0 = CABEZA - (int)rollo;
-  if (y0 + 110 > 0) { tira(T_M_TE_NECESITA, ms / 190 % 6, 182, y0 + 106, false); rectangulo(104, y0 + 104, 160, 5, 2, CREMA); }
-  textoLineas(F22, cuerpo, y0 + 122, LETRA, CREMA, 304, 200, true);
+  if (y0 + 110 > 0) { tira(T_M_TE_NECESITA, ms / 190 % 6, AN / 2 - 2, y0 + 106, false); rectangulo(AN / 2 - 80, y0 + 104, 160, 5, 2, CREMA); }
+  textoLineas(F22, cuerpo, y0 + 122, LETRA, CREMA, AN - 64, 200, true);
   if (botones) for (int i = 0; i < nO; i++) {
     int y = opcionY(i); if (y > AL || y + altoO[i] < 0) continue;
-    rectangulo(30, y, 308, altoO[i], 26, FONDO); textoLineas(F22, op[i], y + 14, LETRA, ACENTO, 276, 20, true);
-  } else textoDosLineas(F22, "Contéstala en Gentle Shell", opcionY(0) + 8, LETRA, AMBAR, 300);
-  limpia(0, CABEZA - 4); char t[90]; snprintf(t, sizeof t, "%s", quien); textoCentrado(F22, t, 22, ACENTO, 290);
-  const float m = fondo(); if (m > 0) { int h = max(30, (int)(330 * 330 / (330 + m))); rectangulo(354, 64 + (int)(constrain(rollo / m, 0.f, 1.f) * (320 - h)), 4, h, 2, BORDE); }
+    rectangulo(30, y, AN - 60, altoO[i], 26, FONDO); textoLineas(F22, op[i], y + 14, LETRA, ACENTO, AN - 92, 20, true);
+  } else textoDosLineas(F22, "Contéstala en Gentle Shell", opcionY(0) + 8, LETRA, AMBAR, AN - 68);
+  limpia(0, CABEZA - 4); char t[90]; snprintf(t, sizeof t, "%s", quien); textoCentrado(F22, t, 22, ACENTO, AN - 78);
+  const float m = fondo(); if (m > 0) { const int v = AL - 128, h = max(30, (int)(v * v / (v + m))); rectangulo(AN - 14, 64 + (int)(constrain(rollo / m, 0.f, 1.f) * (v - h)), 4, h, 2, BORDE); }
 }

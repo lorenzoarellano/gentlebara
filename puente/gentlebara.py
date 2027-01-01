@@ -1,9 +1,9 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.13"
 # dependencies = ["pyserial"]
 # ///
-"""Puente de Gentlebara: une la placa (USB) con gentle-stream, tus agentes de Gentle Shell y el dictado local de macOS.
+"""Puente de Gentlebara: une la placa (USB o WiFi) con gentle-stream, tus agentes de Gentle Shell y el dictado local de macOS.
 
 Uso:  uv run puente/gentlebara.py            (Ctrl+C para cerrar)
       --puerto /dev/cu.usbmodemXXXX          si hay más de una placa
@@ -11,10 +11,11 @@ Uso:  uv run puente/gentlebara.py            (Ctrl+C para cerrar)
       --diario RUTA                          escribe un registro sin lo que dictas (lo usa herramientas/arranque.sh)
       --consola                              acepta órdenes de prueba: "foto a.png", "Z x y [x2] [ms] [y2]"
 """
-import argparse, base64, fcntl, json, logging, logging.handlers, os, queue, signal, struct, subprocess, sys, threading, time, zlib
+import argparse, base64, contextlib, fcntl, json, logging, logging.handlers, os, queue, signal, struct, subprocess, sys, threading, time, zlib
 from multiprocessing.connection import Client
 from pathlib import Path
 
+import red
 import serial
 from serial.tools import list_ports
 
@@ -126,7 +127,7 @@ class Puente:
     def __init__(self, s):
         self.s, self.m, self.cola = s, Musica(), queue.Queue()
         self.oido = None; self.oyendo = self.enviar = self.pausada = False
-        self.vol = None; self.titulo = None; self.fin = queue.Queue(); self.fotos = {}; self.foto = None; self.vivo = True; self.ya = False; self.can = Canciones(); self.estilo = None; self.listar = True
+        self.vol = None; self.titulo = None; self.fin = queue.Queue(); self.fotos = {}; self.lados = (368, 448); self.foto = None; self.vivo = True; self.ya = False; self.can = Canciones(); self.estilo = None; self.listar = True
         self.para = None; self.antes = {}; self.sale = {}   # para: agente al que le hablas
         self.mira = self.vista = None                    # mira: de quién es la pregunta abierta en la placa
         threading.Thread(target=self._lee, daemon=True).start()
@@ -140,16 +141,18 @@ class Puente:
                 b += self.s.read(max(1, self.s.in_waiting))
                 *ls, b = b.split(b"\n")
                 for l in ls: self.cola.put(l.strip())
-        except (OSError, serial.SerialException, TypeError): self.cola.put(None)
+        except (OSError, ValueError, serial.SerialException, TypeError): self.cola.put(None)
 
     # ---- órdenes que llegan de la placa
     def atiende(self, l):
         if l is None: raise serial.SerialException("se desconectó la placa")
+        if l == b"~" or l.startswith(b"red "): return      # latido del WiFi; avisos del configurador
         if l.startswith(b"A "):
             if self.oido and self.oyendo:
                 try: self.oido.voz.put(base64.b64decode(l[2:], validate=True))
                 except ValueError: pass
             return
+        if l.startswith(b"J "): self.fotos = {}; self.lados = tuple(map(int, l[2:].split())); return
         if l.startswith(b"I "): return self._foto(l)
         o = l.decode(errors="replace")
         if o.startswith("vol "): self.vol = int(o[4:]); return
@@ -234,14 +237,15 @@ class Puente:
     def _foto(self, l):
         try: _, y, d = l.split(b" ", 2); d = base64.b64decode(d, validate=True); self.fotos[int(y)] = d
         except ValueError: return
-        if int(y) != 447 or not self.foto: return
+        an, al = self.lados
+        if int(y) != al - 1 or not self.foto: return
         crudo = b""
-        for y in range(448):
+        for y in range(al):
             crudo += b"\0"
-            for (p,) in struct.iter_unpack(">H", self.fotos.get(y, bytes(736))):
+            for (p,) in struct.iter_unpack(">H", self.fotos.get(y, bytes(an * 2))):
                 crudo += bytes(((p >> 11) * 255 // 31, (p >> 5 & 63) * 255 // 63, (p & 31) * 255 // 31))
         t = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))
-        Path(self.foto).write_bytes(b"\x89PNG\r\n\x1a\n" + t(b"IHDR", struct.pack(">IIBBBBB", 368, 448, 8, 2, 0, 0, 0)) + t(b"IDAT", zlib.compress(crudo)) + t(b"IEND", b""))
+        Path(self.foto).write_bytes(b"\x89PNG\r\n\x1a\n" + t(b"IHDR", struct.pack(">IIBBBBB", an, al, 8, 2, 0, 0, 0)) + t(b"IDAT", zlib.compress(crudo)) + t(b"IEND", b""))
         di("foto", self.foto, len(self.fotos), "filas"); self.fotos, self.foto = {}, None
 
     def nota(self, e):
@@ -286,9 +290,13 @@ class Puente:
             self.manda(f"E {x}" if est == "E" else f"B {est} {corta(x, 350)}")
 
     def corre(self, consola):
-        prox = tit = man = 0
+        prox = tit = man = hora = 0; porred = isinstance(self.s, red.Cable); mira = 0
         while True:
             t = time.monotonic()
+            if porred and t > mira:
+                mira = t + 1
+                if t - self.s.ultimo > 12: raise OSError("la placa dejó de contestar")
+                if busca(ARGS.puerto): raise OSError("hay cable: sigo por USB")
             try:
                 while True: self.atiende(self.cola.get(timeout=max(.001, min(.02, prox - t))))
             except queue.Empty: pass
@@ -302,6 +310,7 @@ class Puente:
                 if r.get("ok"): self.m.pide("play"); self.manda("D")
                 else: self.manda("E No pude crear esa música")
             if (t := time.monotonic()) > man: man = t + .5; self.manada(t)
+            if t > hora: hora = t + 20; self.manda(f"Y {int(time.time() + time.localtime().tm_gmtoff + .5)}")   # la hora local de la Mac
             if self.vol is not None: v, self.vol = self.vol, None; self.m.pide("set_volume", volume=v / 100)
             t = time.monotonic()
             if t < prox and not self.ya: continue
@@ -318,8 +327,22 @@ class Puente:
             prox = t + (1 / 30 if toca else .2)
 
 
+MALO = [None, 0]                                  # un puerto que no abrió, y hasta cuándo ignorarlo
+
+
 def busca(fijo):
-    return fijo or next((p.device for p in list_ports.comports() if p.vid == 0x303A), None)
+    return next((p.device for p in list_ports.comports() if (p.device == fijo if fijo else p.vid == 0x303A) and not (p.device == MALO[0] and time.monotonic() < MALO[1])), None)
+
+
+def oyente(antes):
+    """Escucha por WiFi solo si ya lo configuraste. Si la clave cambió, vuelve a empezar."""
+    try: m = red.CONF.stat().st_mtime_ns
+    except OSError: m = None
+    if antes and antes[0] == m: return antes
+    if antes and antes[1]: antes[1].close()
+    c = red.lee() if m else None
+    try: return (m, red.Oyente(c, di) if c else None)
+    except OSError as e: di("no pude escuchar por WiFi:", e); return (m, None)
 
 
 ap = argparse.ArgumentParser(description="Puente de Gentlebara"); ap.add_argument("--puerto"); ap.add_argument("--consola", action="store_true"); ap.add_argument("--calibrar", action="store_true"); ap.add_argument("--diario")
@@ -343,19 +366,24 @@ if not (AQUI / "oido").exists():
     di("compilando el oído (solo la primera vez)…")
     r = subprocess.run(["swiftc", "-O", "-parse-as-library", str(AQUI / "oido.swift"), "-o", str(AQUI / "oido")], capture_output=True, text=True)
     if r.returncode: di("sin dictado: hace falta Xcode y macOS 26\n" + r.stderr[-400:])
-avisado = False
+avisado = False; oye = None
 try:
     while True:
-        puerto = busca(ARGS.puerto); p = None
+        puerto = busca(ARGS.puerto); p = s = None; oye = oyente(oye)
         if not puerto:
-            if not avisado: di("conecta la placa por USB…"); avisado = True
-            time.sleep(1); continue
+            if not avisado: di("espero a la placa por USB" + (" o WiFi…" if oye[1] else "…")); avisado = True
+            if oye[1]: s = oye[1].espera(1)
+            else: time.sleep(1)
+            if not s: continue
         try:
-            with serial.Serial(puerto, 115200, timeout=.1, write_timeout=2, exclusive=True) as s:
-                di("Gentlebara conectado en", puerto); avisado = False; p = Puente(s); s.write(b"?\nD\n" + (b"K\n" if ARGS.calibrar else b"")); ARGS.calibrar = False; p.corre(consola)
+            if not s:
+                try: s = serial.Serial(puerto, 115200, timeout=.1, write_timeout=2, exclusive=True)
+                except (OSError, serial.SerialException): MALO[:] = puerto, time.monotonic() + 15; raise
+            with contextlib.closing(s):
+                di("Gentlebara conectado", f"en {puerto}" if puerto else "por WiFi"); avisado = False; p = Puente(s); s.write(b"?\nD\n" + (b"K\n" if ARGS.calibrar else b"")); ARGS.calibrar = False; p.corre(consola)
         except (OSError, serial.SerialException) as e:
             if not avisado: di("sin placa:", e); avisado = True
-            time.sleep(1.5)
+            time.sleep(1.5 if puerto else .2)
         finally:
             if p:
                 p.vivo = False

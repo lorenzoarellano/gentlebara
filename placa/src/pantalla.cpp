@@ -7,7 +7,9 @@
 // Los pixeles se guardan con los bytes ya volteados, como los pide la pantalla: así se envían sin copiarlos.
 // La escena (filas 0-249) vive en memoria interna, que es rápida; los textos y botones, en PSRAM.
 constexpr int COL0 = 16;   // la V2 (CO5300) empieza en la columna 16; sin esto sale una franja verde a la derecha
-constexpr int CORTE = 250, CS = 12, TROZO = AN * 2 * 12;
+constexpr int CS = 12, TROZO = PAN * 2 * 12;
+static int filas_ = FILAS_TODAS;
+int AN = PAN, AL = PAL, giroP; bool AP; static int CORTE = 250, ESQ = PAL - 60;   // CORTE: hasta aquí vive en memoria rápida; ESQ: donde empiezan las esquinas de abajo
 static uint16_t *arriba, *abajo, *puente;
 static uint16_t gris[16];
 static spi_device_handle_t spi;
@@ -23,11 +25,16 @@ static void orden(uint8_t c, const uint8_t *d = nullptr, int n = 0) {
 static void orden1(uint8_t c, uint8_t v) { orden(c, &v, 1); }
 
 static TaskHandle_t cartero; static SemaphoreHandle_t libre; static void tareaEnvio(void *);
-bool pantallaInicia() {
-  arriba = (uint16_t *)heap_caps_aligned_calloc(4, CORTE * AN, 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-  if (!arriba) arriba = (uint16_t *)heap_caps_calloc(CORTE * AN, 2, MALLOC_CAP_SPIRAM);
-  abajo = (uint16_t *)heap_caps_calloc((AL - CORTE) * AN, 2, MALLOC_CAP_SPIRAM);
-  puente = (uint16_t *)heap_caps_malloc(AN * 2 * 10, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+static void reparte() { CORTE = AP ? filas_ * PAN / PAL & ~3 : filas_; }
+static void aparta(int filas) {
+  for (filas_ = filas;; filas_ = max(filas_ - 10, FILAS_RED)) { arriba = (uint16_t *)heap_caps_aligned_calloc(4, filas_ * PAN, 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA); if (arriba || filas_ <= FILAS_RED) break; }
+  if (!arriba) arriba = (uint16_t *)heap_caps_calloc(filas_ * PAN, 2, MALLOC_CAP_SPIRAM);
+  reparte();
+}
+bool pantallaInicia(int filas) {
+  aparta(filas);
+  abajo = (uint16_t *)heap_caps_calloc(PAN * (PAL - FILAS_RED) + LADO * 4, 2, MALLOC_CAP_SPIRAM);
+  puente = (uint16_t *)heap_caps_malloc(PAN * 2 * 10, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
   if (!arriba || !abajo || !puente) return false;
   for (int i = 1; i < 16; i++) { int v = (i - 1) * 248 / 14; gris[i] = vol(rgb(v << 16 | v << 8 | v)); }
   pinMode(CS, OUTPUT); digitalWrite(CS, HIGH);
@@ -49,9 +56,10 @@ bool pantallaInicia() {
 }
 static void esperaEnvio();
 void pantallaBrillo(uint8_t b) { esperaEnvio(); orden1(0x51, b); }
+void pantallaPrende(bool si) { esperaEnvio(); orden(si ? 0x29 : 0x28); }
 static void ventana(uint8_t c, int a, int b) { uint8_t d[4] = {(uint8_t)(a >> 8), (uint8_t)a, (uint8_t)(b >> 8), (uint8_t)b}; orden(c, d, 4); }
 static bool primero;
-static volatile int salieron = AL, deY, aY; static volatile bool orillas;
+static volatile int salieron = PAL, deY, aY; static volatile bool orillas;
 static inline void espera(int y) { while (y >= salieron) delayMicroseconds(5); }
 static void esperaEnvio() { if (cartero) { xSemaphoreTake(libre, portMAX_DELAY); xSemaphoreGive(libre); } }
 static void pixeles(const uint16_t *p, int bytes) {
@@ -69,7 +77,8 @@ static void zona(int x0, int x1, int y0, int y1) {
   ventana(0x2A, COL0 + x0, COL0 + x1 - 1); ventana(0x2B, y0, y1 - 1); orden(0x2C);
   digitalWrite(CS, LOW); primero = true;
 }
-static float irisX, irisY, irisR = -1; static uint16_t irisC; static float ultGiro, ultBrillo;
+static float irisX, irisY, irisR = -1; static uint16_t irisC; static float ultGiro, ultBrillo; static bool conBorde = true;
+void sinBorde() { conBorde = false; }
 void iris(float x, float y, float r, uint16_t c) { irisX = x; irisY = y; irisR = r; irisC = vol(c); }
 static void recorta(int y0, int y1) {                  // tapa lo que queda fuera del círculo
   for (int y = y0; y < y1; y++) {
@@ -80,9 +89,22 @@ static void recorta(int y0, int y1) {                  // tapa lo que queda fuer
     memset(p, 0, a * 2); memset(p + f, 0, (AN - f) * 2);
     for (int x = a; x < b; x++) p[x] = irisC; for (int x = c; x < f; x++) p[x] = irisC;
   }
-  borde(ultGiro, ultBrillo, AL);
+  if (conBorde) borde(ultGiro, ultBrillo, AL);
+}
+// Con la placa girada se manda por franjas de 8 filas, acomodadas a como el cristal las pide.
+static void entregaGirada(int y0, int y1) {
+  for (int y = y0; y < y1; y += 8) {
+    const int n = min(8, y1 - y); uint16_t *d = puente; const uint16_t *f[8]; for (int j = 0; j < n; j++) f[j] = fil(giroP == 1 ? y + j : y + n - 1 - j);
+    if (giroP == 2) { zona(0, PAN, PAL - y - n, PAL - y); for (int j = 0; j < n; j++) for (int x = PAN - 1; x >= 0; x--) *d++ = f[j][x]; }
+    else {
+      if (giroP == 1) zona(y, y + n, 0, PAL); else zona(PAN - y - n, PAN - y, 0, PAL);
+      for (int p = 0; p < PAL; p++) { const int x = giroP == 1 ? PAL - 1 - p : p; for (int j = 0; j < n; j++) *d++ = f[j][x]; }
+    }
+    pixeles(puente, n * AN * 2); digitalWrite(CS, HIGH); salieron = y + n;
+  }
 }
 static void entrega(int y0, int y1) {
+  if (giroP) return entregaGirada(y0, y1);
   zona(0, AN, y0, y1);
   if (y0 < CORTE) {
     int f = min(y1, CORTE);
@@ -125,10 +147,10 @@ static inline void pix(int x, int y, uint16_t c, float a) {
 
 // ---- marco degradado: se calcula una vez qué pixeles toca, y en cada cuadro solo se les cambia el color
 struct Orilla { uint16_t x, y; uint8_t ang, a; };
-static Orilla *orilla; static int nOrilla, desdeFila[AL + 1];
-constexpr int GROSOR = 6, RADIO = 58, FAJA = 8, ESQ = 388;
+static Orilla *orilla; static int nOrilla, desdeFila[LADO + 1];
+constexpr int GROSOR = 6, RADIO = 58, FAJA = 8;
 static void preparaBorde() {
-  orilla = (Orilla *)heap_caps_malloc(sizeof(Orilla) * 12000, MALLOC_CAP_SPIRAM);
+  nOrilla = 0; if (!orilla) orilla = (Orilla *)heap_caps_malloc(sizeof(Orilla) * 12000, MALLOC_CAP_SPIRAM);
   for (int y = 0; y < AL; y++) {
     desdeFila[y] = nOrilla;
     for (int x = 0; x < AN; x++) {
@@ -143,8 +165,8 @@ static void preparaBorde() {
   desdeFila[AL] = nOrilla;
 }
 void borde(float giro, float brillo, int hasta) {
-  if (!orilla) preparaBorde();
-  ultGiro = giro; ultBrillo = brillo;
+  if (!nOrilla) preparaBorde();
+  ultGiro = giro; ultBrillo = brillo; conBorde = true;
   // rosa -> ámbar -> menta -> violeta -> rosa
   static const uint8_t P[5][3] = {{240, 149, 200}, {242, 184, 109}, {180, 231, 199}, {150, 92, 190}, {240, 149, 200}};
   uint16_t col[256];
@@ -157,8 +179,13 @@ void borde(float giro, float brillo, int hasta) {
     const Orilla &o = orilla[i]; fil(o.y)[o.x] = vol(o.a >= 32 ? col[o.ang] : mezcla(NEGRO, col[o.ang], o.a));
   }
 }
-void enviaBordeAbajo() { envia(CORTE, CORTE, true); }
+void enviaBordeAbajo() { envia(250, 250, true); }
+void pantallaOrienta(int g) {
+  esperaEnvio(); giroP = g; AP = g & 1; AN = AP ? PAL : PAN; AL = AP ? PAN : PAL; reparte(); ESQ = AL - 60; nOrilla = 0; irisR = -1; salieron = LADO; limpia(0, AL);      // salieron: nada por esperar
+}
+void pantallaMemoria(int filas) { if (filas == filas_) return; esperaEnvio(); salieron = LADO; heap_caps_free(arriba); aparta(filas); limpia(0, AL); }
 static void entregaOrillas() {
+  if (giroP) return entrega(max(250, (int)aY), AL);
   const int desde = max(CORTE, (int)aY);                // solo lo que no se acaba de mandar: arriba de ahí ya se pinta el cuadro siguiente
   for (int x : {0, AN - FAJA}) {
     zona(x, x + FAJA, desde, ESQ);
@@ -168,11 +195,13 @@ static void entregaOrillas() {
   entrega(ESQ, AL);
 }
 
+void pixel(int x, int y, uint16_t c, float a) { pix(x, y, c, a); }
+void esperaFila(int y) { espera(y); }
 void rectangulo(int x, int y, int w, int h, float r, uint16_t c, float alfa) {
   r = min(r, min(w, h) / 2.f);
   for (int j = 0; j < h; j++) {
     float dy = max(max(r - j - .5f, j + .5f - (h - r)), 0.f);
-    const int m = dy > 0 ? (int)ceilf(r) : 0; const bool ve = alfa >= 1 && y + j >= 0 && y + j < AL && x >= 0 && x + w <= AN;
+    const float q = (r - .5f) * (r - .5f) - dy * dy; const int m = dy <= 0 ? 0 : q > 0 ? max(0, (int)ceilf(r - .5f - sqrtf(q))) : (int)ceilf(r); const bool ve = alfa >= 1 && y + j >= 0 && y + j < AL && x >= 0 && x + w <= AN;
     for (int i = 0; i < w; i++) {
       if (ve && i == m && w - m > m) { uint16_t *f = fil(y + j) + x; const uint16_t v = vol(c); for (; i < w - m; i++) f[i] = v; if (i >= w) break; }   // el centro va de corrido
       float dx = max(max(r - i - .5f, i + .5f - (w - r)), 0.f), a = 1;
@@ -227,10 +256,10 @@ void adorno(const Masc &m, float cx, float cy, float esc, float grados, uint16_t
     }
   }
 }
-void pintaFondo(const uint8_t *s, const uint16_t *col, int y0, int y1) {
+void pintaFondo(const uint8_t *s, const uint16_t *col, int y0, int y1, int ancho) {
   uint16_t l[256]; for (int i = 0; i < 256; i++) l[i] = vol(col[i]);
-  s += y0 * AN;
-  for (int y = y0; y < y1; y++) { espera(y); uint16_t *p = fil(y); for (int x = 0; x < AN; x += 4, p += 4, s += 4) { p[0] = l[s[0]]; p[1] = l[s[1]]; p[2] = l[s[2]]; p[3] = l[s[3]]; } }
+  s += y0 * ancho;
+  for (int y = y0; y < y1; y++, s += ancho - AN) { espera(y); uint16_t *p = fil(y); for (int x = 0; x < AN; x += 4, p += 4, s += 4) { p[0] = l[s[0]]; p[1] = l[s[1]]; p[2] = l[s[2]]; p[3] = l[s[3]]; } }
 }
 void tira(const Tira &t, int k, int x, int y, bool esp) {
   static const uint16_t C[3] = {rgb(0xF095C8), rgb(0xF2B86D), rgb(0xB4E7C7)};
@@ -269,7 +298,7 @@ void capsula(float x0, float y0, float x1, float y1, float w, uint16_t c) {
 }
 void poligono(const float *x, const float *y, int n, uint16_t c) {
   float ya = 1e9, yb = -1e9; for (int i = 0; i < n; i++) { ya = min(ya, y[i]); yb = max(yb, y[i]); }
-  static float cob[AN];
+  static float cob[LADO];
   for (int f = max(0, (int)ya); f <= min(AL - 1, (int)yb); f++) {
     int lo = AN, hi = -1;
     for (int s = 0; s < 2; s++) {
@@ -290,7 +319,10 @@ void destello(int x, int y, int tam, uint16_t c, float a) {
   float b = a * (tam == 2 ? .3f : .75f); pix(x + 1, y, c, b); pix(x - 1, y, c, b); pix(x, y + 1, c, b); pix(x, y - 1, c, b);
 }
 void punto(float x, float y, float r, uint16_t c, float al) {
-  for (int j = y - r - 1; j <= y + r + 1; j++) for (int i = x - r - 1; i <= x + r + 1; i++) pix(i, j, c, al * constrain(r + .5f - hypotf(i + .5f - x, j + .5f - y), 0.f, 1.f));
+  const float r2 = (r + .5f) * (r + .5f), ri = r > .5f ? (r - .5f) * (r - .5f) : 0;
+  for (int j = max(0, (int)(y - r - 1)); j <= min(AL - 1, (int)(y + r + 1)); j++) for (int i = max(0, (int)(x - r - 1)); i <= min(AN - 1, (int)(x + r + 1)); i++) {
+    const float dx = i + .5f - x, dy = j + .5f - y, d = dx * dx + dy * dy; if (d < r2) pix(i, j, c, d <= ri ? al : al * min(1.f, r + .5f - sqrtf(d)));
+  }
 }
 void ondas(float cx, float cy, float ang, float e, float fase, uint16_t c) {
   float r[3], al[3]; for (int i = 0; i < 3; i++) { float f = fase + i / 3.f; f -= floorf(f); r[i] = (16 + f * 36) * e; al[i] = 1 - f; }
@@ -308,6 +340,20 @@ void boton(const Masc &m, int x, int y, bool op) {
     uint16_t c = *s++; fil(y + j)[x + i] = vol(op ? mezcla(NEGRO, c, 20) : c);
   }
 }
+void neon(const Masc &m, int x, int y, int brillo, float mece, int reflejo) {
+  const uint16_t *s = (const uint16_t *)(ARTE + m.pos);
+  for (int j = 0; j < m.h; j++) {
+    const int Y = y + j; if (Y < 0 || Y >= AL) { s += m.w; continue; }
+    const float q = 1 - (float)j / m.h; const int X = x + (int)lroundf(mece * q * q); uint16_t *p = fil(Y);
+    for (int i = 0; i < m.w; i++) {
+      if (!(i & 1) && i + 1 < m.w && !*(const uint32_t *)s) { s += 2; i++; continue; }      // dos vacíos de un golpe
+      const uint32_t c = *s++; if (!c || X + i < 0 || X + i >= AN) continue;
+      const int cerca = abs(i + j / 2 - reflejo), b = cerca < 24 ? brillo + (24 - cerca) : brillo; const uint32_t f = vol(p[X + i]);
+      const uint32_t r = min<uint32_t>(31, (f >> 11) + ((c >> 11) * b >> 5)), g = min<uint32_t>(63, (f >> 5 & 63) + ((c >> 5 & 63) * b >> 5)), z = min<uint32_t>(31, (f & 31) + ((c & 31) * b >> 5));
+      p[X + i] = vol(r << 11 | g << 5 | z);
+    }
+  }
+}
 
 // ---- texto UTF-8
 static const Letra *letra(const Fuente &f, const char *&s, const char *fin) {
@@ -323,6 +369,7 @@ int anchoTexto(const Fuente &f, const char *s, int n) {
   while (s < fin) if (auto l = letra(f, s, fin)) w += l->av;
   return w;
 }
+static int corteA, corteB = 9999; void recorteTexto(int a, int b) { corteA = a; corteB = b; }
 void texto(const Fuente &f, const char *s, int x, int y, uint16_t c, int n) {
   const char *fin = s + (n < 0 ? strlen(s) : n);
   while (s < fin) {
@@ -331,7 +378,15 @@ void texto(const Fuente &f, const char *s, int x, int y, uint16_t c, int n) {
     for (int j = 0; j < l->h; j++) {
       const int Y = y + l->y + j, X = x + l->x; if (Y < 0 || Y >= AL) continue;
       uint16_t *p = fil(Y) + X; const uint8_t *q = d + j * paso;
-      for (int i = 0; i < l->w; i++) { int a = q[i / 2] >> (i & 1 ? 4 : 0) & 15; if (a && X + i >= 0 && X + i < AN) p[i] = vol(a == 15 ? c : mezcla(vol(p[i]), c, a * 32 / 15)); }
+      if (X >= corteA && X + l->w < min(AN, corteB)) {                    // de dos en dos: casi todo es vacío o lleno
+        const uint16_t v = vol(c); uint16_t *r = p;
+        for (int i = 0; i < paso; i++, r += 2) {
+          const uint8_t b = q[i]; if (!b) continue; if (b == 0xFF) { r[0] = r[1] = v; continue; }
+          if (int a = b & 15) r[0] = a == 15 ? v : vol(mezcla(vol(r[0]), c, a * 32 / 15)); if (int a = b >> 4) r[1] = a == 15 ? v : vol(mezcla(vol(r[1]), c, a * 32 / 15));
+        }
+        continue;
+      }
+      for (int i = 0; i < l->w; i++) { int a = q[i / 2] >> (i & 1 ? 4 : 0) & 15; if (a && X + i >= corteA && X + i < min(AN, corteB)) p[i] = vol(a == 15 ? c : mezcla(vol(p[i]), c, a * 32 / 15)); }
     }
     x += l->av;
   }
@@ -341,15 +396,17 @@ static int cabe(const Fuente &f, const char *s, int n, int maximo) {   // cuánt
   while (p < fin) { const char *a = p; if (auto l = letra(f, p, fin)) w += l->av; if (w > maximo) return a - s; }
   return n;
 }
+static int colX = -1; void columna(int cx) { colX = cx; }
+static int maxi(int m) { return m > 0 ? m : AN - 48; }
 static void linea(const Fuente &f, const char *s, int n, int y, uint16_t c, int maximo, bool puntos) {
   String t; if (puntos) { n = cabe(f, s, n, maximo - anchoTexto(f, "…")); t = String(s).substring(0, n); t.trim(); t += "…"; } else t = String(s).substring(0, n);
-  texto(f, t.c_str(), (AN - anchoTexto(f, t.c_str())) / 2, y, c);
+  texto(f, t.c_str(), (colX < 0 ? AN / 2 : colX) - anchoTexto(f, t.c_str()) / 2, y, c);
 }
 void textoCentrado(const Fuente &f, const char *s, int y, uint16_t c, int maximo) {
-  linea(f, s, strlen(s), y, c, maximo, anchoTexto(f, s) > maximo);
+  maximo = maxi(maximo); linea(f, s, strlen(s), y, c, maximo, anchoTexto(f, s) > maximo);
 }
 void textoDosLineas(const Fuente &f, const char *s, int y, int salto, uint16_t c, int maximo) {
-  int n = strlen(s), k = cabe(f, s, n, maximo);
+  maximo = maxi(maximo); int n = strlen(s), k = cabe(f, s, n, maximo);
   if (k == n) { linea(f, s, n, y, c, maximo, false); return; }
   int e = k; while (e > 0 && s[e] != ' ') e--; if (!e) e = k;
   linea(f, s, e, y, c, maximo, false);

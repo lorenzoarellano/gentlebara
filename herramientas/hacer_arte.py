@@ -108,14 +108,15 @@ POSES = ("lista", "trabaja", "te_necesita", "termino", "fallo", "duerme")       
 TIRAS += [("g_" + p, p, 144, 0, None) for p in POSES] + [("m_" + p, p, 104, 0, range(0, 12, 2)) for p in POSES]
 TIRAS += [("c_" + p, "cria_" + p, 84, 0, range(0, 12, 2)) for p in ("lista", "trabaja", "termino", "fallo")]
 TIRAS += [("r_" + p, p, 200, 0, None) for p in ("lista", "te_escucha", "habla")]
+TIRAS += [("i_" + p, p, 144, 18.2, None) for p in ("lista", "trabaja", "te_necesita", "termino", "duerme")]     # portada: inclinada sobre el planeta chico
 for sale, nombre, ancho, giro, solo in TIRAS:
-    im = Image.open(ARTE / f"manada/{nombre}.png"); E = ancho / 250; cs = []
+    im = Image.open(ARTE / f"manada/{nombre}.png"); E = ancho / 250; cs = []; PX, PY = (110, 60) if giro > 12 else (30, 10); AW, AH = 250 + 2 * PX, 300 + PY
     for i in solo or range(12):
-        c = Image.new("RGBA", (310, 310)); c.paste(im.crop((i * 250, 0, i * 250 + 250, 270)), (30, 10))
-        cs.append(c.rotate(giro, Image.BICUBIC, center=(30 + 105, 280)).resize((round(310 * E), round(310 * E)), Image.LANCZOS))
+        c = Image.new("RGBA", (AW, AH)); c.paste(im.crop((i * 250, 0, i * 250 + 250, 270)), (PX, PY))
+        cs.append(c.rotate(giro, Image.BICUBIC, center=(PX + 105, PY + 270)).resize((round(AW * E), round(AH * E)), Image.LANCZOS))
     x0, y0, x1, y1 = np.array([c.getchannel("A").point(lambda v: 255 * (v > 12)).getbbox() for c in cs]).T
     x0, y0, x1, y1 = int(x0.min()), int(y0.min()), int(x1.max()), int(y1.max()); n = "T_" + sale.upper()
-    cab.append(f"static const uint32_t {n}_P[]={{{','.join(str(agrega(rle_color(c.crop((x0, y0, x1, y1))))) for c in cs)}}};\nstatic const Tira {n}{{{x1 - x0},{y1 - y0},{round(135 * E) - x0},{round(280 * E) - y0},{n}_P}};")
+    cab.append(f"static const uint32_t {n}_P[]={{{','.join(str(agrega(rle_color(c.crop((x0, y0, x1, y1))))) for c in cs)}}};\nstatic const Tira {n}{{{x1 - x0},{y1 - y0},{round((PX + 105) * E) - x0},{round((PY + 270) * E) - y0},{n}_P}};")
 print("manada", (len(blob) - antes) // 1024, "KB")
 
 # ---- adornos: por pixel (cobertura, relleno)
@@ -144,6 +145,23 @@ def fuente(tam, peso):
 z = Image.new("RGBA", (40, 40), (0, 0, 0, 0)); d = ImageDraw.Draw(z)
 d.text((20, 20), "z", font=fuente(42, 700), anchor="mm", fill="#fff", stroke_width=3, stroke_fill="#000")
 masc("ZETA", z)
+
+
+# ---- iconos de la cortina: blancos, se tiñen al dibujar
+_L = 'fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"'
+_ALTA = '<path fill="#fff" d="M3.500 9.500v5h3.300l5 4V5.500l-5 4Z"/>'
+for n, d in (("I_ALTA", _ALTA + f'<path {_L} d="M15.500 9a4.200 4.200 0 0 1 0 6M18.300 6.300a8 8 0 0 1 0 11.400"/>'),
+             ("I_MUDO", _ALTA + f'<path {_L} d="M16 9.500l5 5M21 9.500l-5 5"/>'),
+             ("I_SOL", '<circle cx="12" cy="12" r="4.300" fill="#fff"/>' + f'<path {_L} d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"/>'),
+             ("I_WIFI", f'<path {_L} d="M2.500 9.300a14 14 0 0 1 19 0M5.800 12.900a9 9 0 0 1 12.400 0M9 16.300a4.300 4.300 0 0 1 6 0"/><circle cx="12" cy="19.300" r="1.500" fill="#fff"/>'),
+             ("I_CAMPANA", f'<path {_L} d="M6 16.500V11a6 6 0 0 1 12 0v5.500l1.500 1.500h-15ZM10 21h4"/>'),
+             ("I_CALLA", f'<path {_L} d="M8 6.500A6 6 0 0 1 18 11v4M6 10.500v6L4.500 18H16M10 21h4M3.500 3.500l17 17"/>'),
+             ("I_GIRO", f'<path {_L} d="M4 12a8 8 0 0 1 14-5.300M20 3v4.500h-4.500M20 12a8 8 0 0 1-14 5.300M4 21v-4.500h4.500"/>'),
+             ("I_CANDADO", '<rect x="5" y="10.500" width="14" height="10" rx="2.500" fill="#fff"/>' + f'<path {_L} d="M8 10V7.500a4 4 0 0 1 8 0V10"/>'),
+             ("I_LUZ", '<path fill="#fff" d="M7 2.500h10v3.200l-2.500 3.600V20a1.500 1.500 0 0 1-1.500 1.500h-2A1.500 1.500 0 0 1 9.500 20V9.300L7 5.700Z"/>'),
+             ("I_PLAY", '<path fill="#fff" d="M7 4.300c0-1 1.100-1.600 1.900-1l11 7.700a1.200 1.200 0 0 1 0 2l-11 7.700c-.8.6-1.900 0-1.900-1Z"/>'),
+             ("I_PAUSA", '<path fill="#fff" d="M6 4h4.500v16H6ZM13.500 4H18v16h-4.500Z"/>')):
+    masc(n, svg(f'<svg {X} viewBox="-1 -1 26 26">{d}</svg>', 40, 40))
 
 
 # ---- botones completos sobre negro, RGB565
@@ -179,6 +197,24 @@ for nombre, tam, peso in (("F30", 30, 700), ("F22", 22, 500), ("F28", 28, 600), 
             p = agrega((a[:, ::2] | a[:, 1::2] << 4).astype(np.uint8).tobytes())
         filas.append(f"{{{ord(c)},{w},{h},{x0},{y0},{round(f.getlength(c))},{p}}}")
     cab.append(f"static const Letra {nombre}_L[]={{{','.join(filas)}}};\nstatic const Fuente {nombre}{{{nombre}_L,{len(filas)},{asc}}};")
+
+# ---- pantalla principal: números grandes y logo de Gentle Shell (de Gentleman Programming, ver arte/gentle-shell)
+f = fuente(104, 700); asc, _ = f.getmetrics(); filas = []
+for c in sorted("0123456789:-"):
+    x0, y0, x1, y1 = f.getbbox(c); w, h = x1 - x0, y1 - y0; im = Image.new("L", (w + w % 2, h)); ImageDraw.Draw(im).text((-x0, -y0), c, font=f, fill=255)
+    a = (np.asarray(im).astype(int) * 15 + 127) // 255
+    filas.append(f"{{{ord(c)},{w},{h},{x0},{y0},{round(f.getlength(c))},{agrega((a[:, ::2] | a[:, 1::2] << 4).astype(np.uint8).tobytes())}}}")
+cab.append(f"static const Letra F104_L[]={{{','.join(filas)}}};\nstatic const Fuente F104{{F104_L,{len(filas)},{asc}}};")
+
+
+def foto(nombre, im):
+    a = np.clip(np.asarray(im.convert("RGB")).astype(int), 0, 255); a = np.where(a.max(-1, keepdims=True) < 12, 0, a)
+    cab.append(f"constexpr Masc {nombre}{{{agrega((((a[..., 0] >> 3) << 11) | ((a[..., 1] >> 2) << 5) | (a[..., 2] >> 3)).astype('<u2').tobytes())},{im.width},{im.height}}};")
+
+
+rosa = Image.open(ARTE / "gentle-shell/rosa.png").convert("RGB").crop((44, 16, 218, 236)); lienzo = Image.new("RGB", (400, 300)); lienzo.paste(rosa, (134, 60))
+lienzo = lienzo.rotate(-20, Image.BICUBIC, center=(200, 278)).resize((264, 198), Image.LANCZOS); foto("ROSA", lienzo.crop((110, 20, 240, 190)))   # pisa en (22, 163)
+foto("LETRERO_GS", svg((ARTE / "gentle-shell/letrero.svg").read_text(), 244, 44))
 
 (SAL / "arte.bin").write_bytes(blob)
 (SAL / "arte.h").write_text("// Generado por herramientas/hacer_arte.py: no editar\n#pragma once\n#include <stdint.h>\n"

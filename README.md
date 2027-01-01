@@ -4,7 +4,7 @@
 
 **Una capibara de escritorio que controla tu música, cuida a tus agentes de IA y cuenta tus tokens.**
 
-Vive en una pantallita ESP32 de 1.8" conectada por USB a tu Mac.
+Vive en una pantallita ESP32 de 1.8" conectada a tu Mac por USB o por WiFi.
 
 ![Las pantallas de Gentlebara: el planeta, el reproductor, la manada, el walkie-talkie y tu consumo](docs/pantallas.png)
 
@@ -12,7 +12,7 @@ Vive en una pantallita ESP32 de 1.8" conectada por USB a tu Mac.
 
 > Proyecto independiente y no oficial, compatible con [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell-gpui).
 >
-> **English:** Gentlebara is a desk capybara on a Waveshare ESP32-S3 AMOLED board. Over USB it controls Gentle Shell's music, shows your AI agents, lets you talk to them, and tracks token usage. macOS 26 only. The interface, voice input and docs are in Spanish.
+> **English:** Gentlebara is a desk capybara on a Waveshare ESP32-S3 AMOLED board. Over USB or encrypted WiFi it controls Gentle Shell's music, shows your AI agents, lets you talk to them, and tracks token usage. macOS 26 only. The interface, voice input and docs are in Spanish.
 
 ## Qué hace
 
@@ -108,7 +108,8 @@ Si dice `state = running` y `Gentlebara conectado`, ya está. macOS puede avisar
 | Deslizar a los lados en el planeta | Cambia de lugar |
 | Tocar en el planeta | Entra |
 | Deslizar a la derecha | Regresa |
-| Deslizar arriba o abajo en el reproductor | Volumen |
+| Deslizar hacia abajo | Baja la cortina: volumen, brillo, silencio, música, WiFi, avisos, giro fijo y linterna |
+| Deslizar hacia arriba en la cortina | La cierra |
 | Deslizar a la izquierda en el reproductor | Tus canciones |
 | Deslizar a la izquierda en La manada | Siguiente agente |
 | Micrófono, y luego ✓ | Pide música con tus palabras (✕ cancela) |
@@ -124,13 +125,23 @@ La placa también trae batería opcional, bocina, reloj y sensor de movimiento; 
 
 ```mermaid
 flowchart LR
-    P["Placa<br/>dibuja, toque y voz"] <-->|USB| U["Puente<br/>en tu Mac"]
+    P["Placa<br/>dibuja, toque y voz"] <-->|USB o WiFi cifrado| U["Puente<br/>en tu Mac"]
     U <--> M["Música<br/>gentle-stream"]
     U <--> A["Agentes<br/>Gentle Shell"]
     U --> D["Dictado<br/>de macOS"]
 ```
 
-La placa no usa Wi-Fi: necesita el cable y tu Mac encendida. Los pines y el protocolo están en las [notas técnicas](docs/TECNICO.md).
+### Sin cable
+
+Con la placa conectada por USB, corre esto en tu Terminal y sigue las preguntas:
+
+```bash
+uv run herramientas/wifi.py
+```
+
+Solo usa redes de 2.4 GHz, y tu Mac debe estar en la misma. La contraseña va de tu teclado a la placa por el cable: no se guarda en la Mac. La conexión va cifrada (TLS) con una clave que solo tienen tu Mac y tu placa; sin ella nadie puede mandarle órdenes. La contraseña y la clave quedan guardadas **sin cifrar** dentro de la placa: antes de regalarla o venderla, corre `uv run herramientas/wifi.py --olvida`.
+
+Si hay cable, lo usa; si lo quitas, se cambia sola al WiFi. En ambos casos necesita tu Mac encendida y despierta. Los pines y el protocolo están en las [notas técnicas](docs/TECNICO.md).
 
 ## Privacidad y gasto
 

@@ -1,25 +1,28 @@
 #pragma GCC optimize("O3")
 #include "planeta.h"
 #include <esp_heap_caps.h>
-constexpr float R = 300, CX = AN / 2.f, CY = 292 + R, CUARTO = TWO_PI / LUGARES;
+int LETRERO = 338, SUELO = 292; static float CX = PAN / 2.f, CY = 592; static uint8_t *fondos[2];
+constexpr float R = 300, CUARTO = TWO_PI / LUGARES;
 const char *const NOMBRE[LUGARES] = {"Reproductor", "La manada", "Walkie-talkie", "Tu consumo", "Algo está creciendo"};
 static const uint8_t RGB[LUGARES][3] = {{240, 149, 200}, {242, 184, 109}, {180, 231, 199}, {143, 199, 242}, {195, 155, 232}};
 const uint16_t TINTE[LUGARES] = {rgb(0xF095C8), rgb(0xF2B86D), rgb(0xB4E7C7), rgb(0x8FC7F2), rgb(0xC39BE8)};
 static uint8_t *fondo; static float pos, meta, vel, brinco; static bool agarrado; static int x0, xAnt, mira = 1; static float p0; static uint32_t tAnt;
 
 // Fondo precalculado: 0-159 distancia al resplandor, 160-223 interior del planeta, 224-255 su orilla.
-bool planetaInicia() {
-  fondo = (uint8_t *)heap_caps_malloc(AN * AL, MALLOC_CAP_SPIRAM); if (!fondo) return false;
+static uint8_t *planetaFondo(int an, int al, int suelo) {
+  uint8_t *f = (uint8_t *)heap_caps_malloc(an * al, MALLOC_CAP_SPIRAM); if (!f) return f; const float cy = suelo + R;
   static const uint8_t B[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-  for (int y = 0; y < AL; y++) for (int x = 0; x < AN; x++) {
-    float dx = x + .5f - CX, d = hypotf(dx, y + .5f - CY) - R, tr = (B[y & 3][x & 3] - 7.5f) / 16; int v;   // tramado: evita franjas
+  for (int y = 0; y < al; y++) for (int x = 0; x < an; x++) {
+    float dx = x + .5f - an / 2.f, d = sqrtf(dx * dx + (y + .5f - cy) * (y + .5f - cy)) - R, tr = (B[y & 3][x & 3] - 7.5f) / 16; int v;   // tramado: evita franjas
     if (fabsf(d) < 3.5f) { float a = constrain(3.5f - fabsf(d), 0.f, 1.f); v = 224 + a * 31; }
-    else if (d > 0) v = constrain((hypotf(dx, y + .5f - 300) - 20) / 290 * 159 + tr * 16, 0.f, 159.f);
+    else if (d > 0) v = constrain((sqrtf(dx * dx + (y + .5f - suelo - 8) * (y + .5f - suelo - 8)) - 20) / 290 * 159 + tr * 16, 0.f, 159.f);
     else v = 160 + constrain((d + 150) / 150 * 63 + tr * 9, 0.f, 63.f);
-    fondo[y * AN + x] = v;
+    f[y * an + x] = v;
   }
-  return true;
+  return f;
 }
+void planetaOrienta() { SUELO = AP ? 222 : 292; LETRERO = AP ? 268 : 338; CX = AN / 2.f; CY = SUELO + R; fondo = fondos[AP]; }
+bool planetaInicia() { for (int k = 1; k >= 0; k--) if (!(fondos[k] = planetaFondo(k ? PAL : PAN, k ? PAN : PAL, k ? 222 : 292))) return false; planetaOrienta(); return true; }
 static float mod(float a, float n) { return a - floorf(a / n) * n; }
 int planetaActual() { return (int)mod(roundf(pos), LUGARES) % LUGARES; }
 void planetaAgarra(int x) { agarrado = false; x0 = xAnt = x; p0 = pos; tAnt = millis(); }
@@ -83,17 +86,17 @@ void planetaDibuja(const Mundo &m, uint32_t ms, bool todo) {
   for (int k = 0; k < 32; k++) lut[224 + k] = mezcla(tinte(c, .22f), CREMA, k * 32 / 31);
   pintaFondo(fondo, lut, 0, todo ? AL : LETRERO);
   static struct { float x, y, r; } E[40]; static bool lista;
-  if (!lista) { lista = true; for (int k = 0; k < 40; k++) E[k] = {mod(k * 137.5f, AN), mod(k * 71.3f, 262), .7f + (k % 4) * .5f}; }
-  for (int k = 0; k < 40; k++) destello(mod(E[k].x - pos * 46 * E[k].r, AN), E[k].y, k % 4, CREMA, .4f + .6f * fabsf(sinf(t * .8f + k)));
+  if (!lista) { lista = true; for (int k = 0; k < 40; k++) E[k] = {mod(k * 137.5f, LADO), mod(k * 71.3f, 262), .7f + (k % 4) * .5f}; }
+  for (int k = 0; k < 40; k++) if (E[k].y < SUELO - 28) destello(mod(E[k].x - pos * 46 * E[k].r, LADO), E[k].y, k % 4, CREMA, .4f + .6f * fabsf(sinf(t * .8f + k)));
   const float giro = -pos * CUARTO; auto vuelta = [](float a) { return a - roundf(a / TWO_PI) * TWO_PI; };
   for (int k = 0; k < 72; k++) {                        // pasto con los picos del logo: deja ver el giro
     if (k % 6 > 3) continue;
-    float s = vuelta(giro + k * TWO_PI / 72); if (fabsf(s) > .72f) continue;
+    float s = vuelta(giro + k * TWO_PI / 72); if (fabsf(s) > (AP ? .9f : .72f)) continue;
     float h = 6 + (k * 7 % 5) * 2.6f, sn = sinf(s), cn = cosf(s), px[3], py[3]; const float A[3] = {-4, 5.f + k % 3 * 2, 5}, B[3] = {-R, -R - h, -R};
     for (int q = 0; q < 3; q++) { px[q] = CX + A[q] * cn - B[q] * sn; py[q] = CY + A[q] * sn + B[q] * cn; }
     poligono(px, py, 3, CREMA);
   }
-  for (int k = 0; k < LUGARES; k++) { float a = vuelta(giro + k * CUARTO) + .235f; if (fabsf(a) < .95f) lugar(k, CX + sinf(a) * R, CY - cosf(a) * R, a, 1, m, ms); }
+  for (int k = 0; k < LUGARES; k++) { float a = vuelta(giro + k * CUARTO) + .235f; if (fabsf(a) < (AP ? 1.1f : .95f)) lugar(k, CX + sinf(a) * R, CY - cosf(a) * R, a, 1, m, ms); }
   const float mv = min(1.f, fabsf(vel) * 1.6f); auto b = [&](float q) { return -fabsf(sinf(brinco + q)) * 22 * mv; };
   const bool anda = mv > .1f, izq = mira < 0; const int q = (int)(t * (m.tocando ? m.bpm / 10 : 9)) % 12;
   if (anda) tira(T_CRIA_SIGUE, 0, CX - sinf(.52f) * R + 6, CY - cosf(.52f) * R + 2 + b(-.9f), izq);
@@ -102,9 +105,9 @@ void planetaDibuja(const Mundo &m, uint32_t ms, bool todo) {
   tira(ms - activa > 6000 ? T_DUERME : T_LISTA, ms - activa > 6000 ? (int)(t * 5) % 12 : q, CX - sinf(.225f) * R, CY - cosf(.225f) * R + 3 + b(0), izq);
   if (!todo) return;
   const int n = planetaActual(); float d = fabsf(pos - roundf(pos)), k = max(0.f, 1 - d * 2.6f); const int baja = d * 24;
-  textoCentrado(F30, NOMBRE[n], 334 + baja, mezcla(rgb(0x140C11), CREMA, k * 32)); textoCentrado(F22, m.estado[n], 370 + baja, mezcla(rgb(0x140C11), TINTE[n], k * 32), 290);
+  textoCentrado(F30, NOMBRE[n], LETRERO - (AP ? 2 : 4) + baja, mezcla(rgb(0x140C11), CREMA, k * 32)); textoCentrado(F22, m.estado[n], LETRERO + 32 + baja, mezcla(rgb(0x140C11), TINTE[n], k * 32), AN - 78);
   for (int l = 0; l < LUGARES; l++) {
     float z = fabsf(mod(pos - l + LUGARES / 2.f, LUGARES) - LUGARES / 2.f), w = 8 + max(0.f, 1 - z) * 18;
-    rectangulo(CX - LUGARES * 14 + 14 + l * 28 - w / 2, 412, w, 7, 4, z < .5f ? TINTE[l] : l == 1 && m.alerta ? AMBAR : rgb(0x5A4652));
+    rectangulo(CX - LUGARES * 14 + 14 + l * 28 - w / 2, AL - 36, w, 7, 4, z < .5f ? TINTE[l] : l == 1 && m.alerta ? AMBAR : rgb(0x5A4652));
   }
 }

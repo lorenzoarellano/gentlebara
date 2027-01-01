@@ -43,3 +43,11 @@ Los sprites se regeneran con `uv run herramientas/manada.py` y luego `uv run her
 A la placa: `g` y `G` agentes, `B` avance del walkie-talkie, `U` totales, `V` barras, `W` límites, `X` aviso, `Q` pregunta, `O` cada opción. De la placa: `habla id`, `suelta`, `anula`, `mira id`, `deja`, `contesta clave n`.
 
 La clave resume el texto exacto de la pregunta: si cambia mientras la lees, la respuesta no se envía.
+
+## WiFi
+
+- `placa/src/enlace.cpp` es quien llama; `puente/red.py` espera en el puerto 47815. Por ahí viajan los mismos mensajes que por USB, más `~` cada 3 s como latido.
+- TLS 1.2 con clave compartida de 32 bytes al azar y ECDHE, sin certificados. Con clave compartida, `NetworkClientSecure::connect()` **no** negocia el cifrado: hay que usar `setPlainStart()` y luego `startTLS()`, o la placa se cree unida sin haber comprobado nada.
+- La red, la contraseña y la clave (`$red`, `$olvida`) solo se aceptan por USB. En la Mac, la clave vive en `datos/red.json`, legible solo por tu usuario y fuera de git.
+- El radio necesita memoria rápida: con WiFi, la pantalla pasa de 250 a 160 filas ahí, y los bloques grandes del cifrado van a la PSRAM.
+- Con cable, el radio se apaga. Sin respuesta en 10 s, la placa cuelga y vuelve a llamar.
