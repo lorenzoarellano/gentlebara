@@ -12,8 +12,9 @@
 #include "inicio.h"
 #include "enlace.h"
 #include "agitar.h"
+#include "tutorial.h"
 
-enum Modo { REPRODUCTOR, ESCUCHA, COMPONE, LISTA, CALIBRA, INICIO, PLANETA, PRONTO, MANADA, RADIO, GASTO, PREGUNTA };
+enum Modo { REPRODUCTOR, ESCUCHA, COMPONE, LISTA, CALIBRA, INICIO, PLANETA, PRONTO, MANADA, RADIO, GASTO, PREGUNTA, TUTOR };
 static const Modo PUERTA[LUGARES] = {REPRODUCTOR, MANADA, RADIO, GASTO, PRONTO};   // adónde lleva cada lugar
 static Modo modo = INICIO;
 static bool conectado, tocando, sucio = true; static int oprimido = -1;
@@ -58,6 +59,8 @@ static void despierta() { if (apagada) { apagada = false; porPrender = sucio = t
 static void duerme() { apagada = true; porPrender = false; apagaEn = 0; pantallaPrende(false); }
 
 static bool hayPantalla, hayMicro, hayMov, hayPwr;
+static bool pruebaSola; static int leccion; static uint32_t logro, sostiene;    // logro: cuándo salió bien el gesto; sostiene: desde cuándo está el dedo practicando la voz
+static void tutorEmpieza() { leccion = L_HOLA; pruebaSola = false; logro = sostiene = 0; cambia(TUTOR); }
 static int pruebaX, pruebaY, pruebaX2, pruebaY2, pruebaMs; static volatile uint32_t pruebaIni;   // toque simulado, para probar sin dedo
 static void captura() {                                // diagnóstico: manda la imagen por USB
   static uint8_t b[1300]; size_t t;
@@ -84,7 +87,7 @@ static void calibra(int x, int y) {
   paso = 0; if (!bien) return;
   calX = a; calX0 = 84 - iz * a; calY = b; calY0 = 100 - ar * b;
   float v[4] = {calX, calX0, calY, calY0}; memo.putBytes("toque", v, sizeof v);
-  cambia(INICIO);
+  if (memo.getBool("tutor", false)) cambia(INICIO); else tutorEmpieza();
 }
 
 // ---- mensajes de la Mac
@@ -108,6 +111,7 @@ static void mensaje(char *l) {
   if (l[0] == 'M' && r[0] == 'B') { pruebaBoot = r[1] == '1'; return; }      // prueba: BOOT abajo o arriba
   if (l[0] == 'M' && r[0] == 'R') { giroFijo = atoi(r + 1); return; }         // prueba: orientación 0-3; -1, según el sensor
   if (l[0] == 'M' && r[0] == 'P') { pwrToque = true; return; }                // prueba: toque de PWR
+  if (l[0] == 'M' && r[0] == 'T') { cortinaQuita(); destino = -1; iris(0, 0, -1, 0); tutorEmpieza(); if (r[1]) { leccion = constrain(atoi(r + 1), 0, L_FIN); pruebaSola = true; } return; }      // prueba: el tutorial; con número, desde ese paso y como si no hubiera Mac
   if (l[0] == 'M' && r[0] == 'A') { agitada = true; return; }     // prueba: como si la agitaras
   if (l[0] == 'M') { float a, b; if (sscanf(l + 1, "%f %f", &a, &b) == 2) { inicioSimula(a, b); return; } Movimiento m; float a2, b2; inicioInclinacion(a2, b2); if (hayMov && movimientoLee(m)) manda("mov %.2f %.2f %.2f g  %.1f %.1f %.1f gps  incl %.2f %.2f", m.ax, m.ay, m.az, m.gx, m.gy, m.gz, a2, b2); else manda("mov sin sensor"); return; }
   if (l[0] == 'S') {                                   // S tocando volumen bpm espectro(20 x 2 hex)
@@ -282,6 +286,49 @@ static void toqueCortina() {
   if (dedoAbajo && (abajo || cortinaBaja)) { ultimoUso = ultimoToque = ms; mueve(dedoX, dedoY); }
   else if (ms - ultimoToque > 20000) cortinaA = 0;       // olvidada, se sube sola
 }
+// ---- tutorial: cada paso espera su gesto; el micrófono nunca se prende
+static void tutorBien() { if (!logro) { logro = millis() | 1; manda("tutorial %d", leccion); } }
+static void tutorFin() { memo.putBool("tutor", true); manda("tutorial listo"); viaja(INICIO); }
+static void tutorSigue() {
+  logro = sostiene = 0; if (++leccion == L_AGITA && !hayMov) leccion++;      // sin sensor no hay cómo sentir la sacudida
+  if (leccion == L_FIN) memo.putBool("tutor", true); inicioModo = millis();
+}
+static void toqueTutor() {
+  static bool abajo, lado; static int x0, y0; Dedo d; const uint32_t ms = millis();
+  auto mueve = [&](int x, int y) {
+    const int dx = x - x0, dy = y - y0;
+    if (leccion == L_BAJA && dy > 18 && dy > abs(dx)) { abajo = false; cortinaAbre(y0); }
+    else if (leccion == L_TOCA && (lado || abs(dx) > 18)) { lado = true; planetaArrastra(x); }
+    else if (leccion == L_HABLA && max(abs(dx), abs(dy)) > 90) { abajo = false; sostiene = 0; }
+    else if (leccion == L_VUELVE && dx > 55 && dx > abs(dy)) { abajo = false; tutorBien(); }
+  };
+  while (!cortina && xQueueReceive(dedos, &d, 0)) {
+    ultimoUso = ultimoToque = ms;
+    if (d.baja) {
+      abajo = !logro && destino < 0 && ms - inicioModo > 250; lado = false; x0 = d.x; y0 = d.y;
+      if (abajo && leccion == L_TOCA) planetaAgarra(d.x);
+      if (abajo && leccion == L_HABLA && !tutorialSaltar(x0, y0)) sostiene = ms | 1;
+    } else {
+      if (abajo) mueve(d.x, d.y);
+      if (abajo && leccion == L_TOCA && lado) planetaSuelta();
+      else if (abajo && max(abs(d.x - x0), abs(d.y - y0)) <= 18) {
+        if (leccion != L_FIN && tutorialSaltar(d.x, d.y)) tutorFin();
+        else if (leccion == L_HOLA && tutorialBoton(d.x, d.y)) tutorSigue();
+        else if (leccion == L_FIN && tutorialBoton(d.x, d.y)) tutorFin();
+        else if (leccion == L_TOCA && d.y > 110) tutorBien();
+      }
+      if (abajo && leccion == L_HABLA && sostiene && d.ms >= 900) tutorBien();
+      abajo = false; sostiene = 0; manda("toque %d %d %d ms", d.x, d.y, d.ms);
+    }
+  }
+  if (abajo) { ultimoUso = ultimoToque = ms; mueve(dedoX, dedoY); }
+}
+static void tutorPaso() {                                // después de atender el dedo: festeja un momento y sigue
+  if (modo != TUTOR || destino >= 0) return; const uint32_t ms = millis();
+  if (leccion == L_BAJA && cortina && !cortinaBaja && cortinaH >= AL && !logro) { tutorBien(); nota("¡Eso! Tus controles"); }
+  if (leccion == L_BAJA && logro && cortina) { if (ms - logro > 2200) cortinaA = 0; return; }
+  if (logro && ms - logro > (leccion == L_BAJA ? 0 : 1400)) tutorSigue();
+}
 static void toque() {
   enum Gesto { NADA, CORTINA, LADO, RUEDA };
   static bool abajo, vale; static Gesto g; static int x0, y0, yAnt; static float r0; static uint32_t marca, tAnt; Dedo d;
@@ -318,6 +365,7 @@ static void toque() {
   if (apagada) { bool toco = false; while (xQueueReceive(dedos, &d, 0)) toco |= d.baja; if (toco) despierta(); return; }   // el primer toque solo la prende
   if (linterna) { bool toco = false; while (xQueueReceive(dedos, &d, 0)) toco |= d.baja; if (toco) { linterna = false; cortinaVe = sucio = true; olvida = true; } ultimoUso = ultimoToque = millis(); return; }
   if (cortina) { abajo = false; toqueCortina(); return; }
+  if (modo == TUTOR) { abajo = false; toqueTutor(); return; }
   while (xQueueReceive(dedos, &d, 0)) {
     ultimoUso = ultimoToque = millis();
     if (d.baja) {
@@ -337,6 +385,7 @@ static void toque() {
           if (g == LADO) planetaSuelta(); else if (!vale) {} else if (g == NADA && d.y < 90) viaja(INICIO); else if (g == NADA) { cual_ = planetaActual(); manda("lugar %d", cual_); porManada = false; viaja(PUERTA[cual_]); }
         } else if (g == NADA && modo == MANADA) { if (!manadaToca(d.x, d.y)) {} else if (ag[sel].est == 'n') { cual_ = 1; strlcpy(quienQ, ag[sel].id, sizeof quienQ); viaja(PREGUNTA); } else { cual_ = 2; porManada = true; if (radio == R_RESPONDE) radio = R_LISTO; viaja(RADIO); } }
         else if (g == NADA && modo == GASTO) gastoToca(d.x, d.y);
+        else if (g == NADA && vale && modo == PRONTO && d.y > (AP ? 296 : 356) && abs(d.x - AN / 2) < 124) tutorEmpieza();
         else if (modo == PREGUNTA) { if (g == NADA && preguntaToca(d.x, d.y)) manda("contesta %s %d", claveQ, elegida); else if (g == RUEDA) preguntaSuelta(impulso); impulso = 0; }
         else if (g == NADA && modo == RADIO) {
           if (radio == R_CONFIRMA) { manda("anula"); radio = R_LISTO; strlcpy(aviso, "Cancelado, no se envió", sizeof aviso); avisoHasta = millis() + 2000; }
@@ -366,14 +415,14 @@ static void botones() {
   if (apagaEn && (int32_t)(ms - apagaEn) > 0) { if ((int32_t)(ultimoToque - (apagaEn - 30000)) > 0) apagaEn = 0; else duerme(); }   // se prendió por un aviso y nadie vino
   if (toques != bootToques) {
     const bool uno = (bootToques - toques) & 1; toques = bootToques;
-    if (uno && conectado && !grabando && modo != ESCUCHA && modo != COMPONE && modo != CALIBRA) {
+    if (uno && modo != TUTOR && conectado && !grabando && modo != ESCUCHA && modo != COMPONE && modo != CALIBRA) {
       manda("toggle"); ultimoUso = ms; if (modo != REPRODUCTOR) { strlcpy(alerta, tocando ? "Música en pausa" : "Va la música", sizeof alerta); alertaHasta = ms + 1500; }
     }
   }
   if (!bootAbajo) usado = false;
   else if (!usado && ms - bootIni >= 400) {
     usado = true;
-    if (modo != ESCUCHA && modo != COMPONE && modo != CALIBRA && !grabando) {
+    if (modo != ESCUCHA && modo != COMPONE && modo != CALIBRA && modo != TUTOR && !grabando) {
       cortinaQuita(); despierta(); olvida = true; destino = -1; iris(0, 0, -1, 0); cual_ = 2; porManada = false; cambia(RADIO);
       if (conectado && nAg > 0 && (radio == R_LISTO || radio == R_RESPONDE)) { empiezaHabla(); hablando = true; }
     }
@@ -397,6 +446,7 @@ static void memoria() {
 
 // ---- agitar fuerte: al reloj desde donde sea; si estabas grabando, no se envía nada
 static void sacudida() {
+  if (agitada && modo == TUTOR && destino < 0) { agitada = false; if (leccion == L_AGITA) { despierta(); tutorBien(); } return; }
   if (!agitada || (destino >= 0 && destino != INICIO)) return;      // si va de camino a otra pantalla, espera a llegar
   cortinaQuita(); despierta(); agitada = false; olvida = true; oprimido = -1; ultimoUso = ultimoToque = millis(); manda("agitada desde %d", modo);
   if (modo == ESCUCHA) { grabando = false; manda("cancel"); }
@@ -575,7 +625,7 @@ static void pantallaPlaneta(uint32_t ms, float dt) {
   else if (nec) { int i = 0; while (ag[i].est != 'n') i++; snprintf(a1, sizeof a1, "%s te necesita", nec > 1 ? "Más de uno" : ag[i].nombre); }
   else if (fa) strcpy(a1, "Algo falló"); else if (tr) snprintf(a1, sizeof a1, "%d de %d trabajando", tr, nAg); else snprintf(a1, sizeof a1, nAg > 1 ? "%d agentes listos" : "1 agente listo", nAg);
   if (gastoHoy[0]) snprintf(a3, sizeof a3, "%s hoy · %s", gastoHoy, tokensHoy); else strcpy(a3, "Haciendo cuentas");
-  Mundo m{tocando, bpm, nivel, {"", a1, radio == R_RESPONDE ? "Tienes una respuesta" : radio == R_ESPERA ? "Esperando respuesta" : "Háblales a tus agentes", a3, "Aquí va tu próxima idea"}, usoMax, nec > 0};
+  Mundo m{tocando, bpm, nivel, {"", a1, radio == R_RESPONDE ? "Tienes una respuesta" : radio == R_ESPERA ? "Esperando respuesta" : "Háblales a tus agentes", a3, "Repasa aquí los gestos"}, usoMax, nec > 0};
   m.estado[0] = !conectado ? "Esperando a tu Mac" : tocando ? titulo : "En pausa";
   snprintf(junto, sizeof junto, "%s|%s|%s|%s", m.estado[0], a1, m.estado[2], a3); bool todo = planetaPaso(dt) || sucio || strcmp(ant, junto); strcpy(ant, junto); sucio = false;
   const bool orilla = !todo && cuadroN % 3 == 0; planetaDibuja(m, ms, todo); char hr[8]; if (inicioHora(hr, sizeof hr)) textoCentrado(F28, hr, 28, CREMA); pastilla(); marco(ms, dt, todo || orilla ? AL : LETRERO);
@@ -590,7 +640,7 @@ static void pantallaPronto(uint32_t ms, float dt) {
   Mundo m{tocando, bpm, nivel, {}, -1, false}; limpia(0, AL); sucio = false;
   const int piso = AP ? 200 : 236; rectangulo(AN / 2 - 120, piso, 240, 6, 3, BLANCO); lugar(cual_, AN / 2, piso + 2, 0, AP ? 1.35f : 1.6f, m, ms);
   textoCentrado(F30, NOMBRE[cual_], piso + 18, CREMA); textoDosLineas(F22, D, piso + (AP ? 56 : 60), 28, SUAVE, AP ? 350 : 300);
-  textoCentrado(F22, "Desliza a la derecha", AP ? 322 : 378, TINTE[cual_]);
+  const int by = AP ? 306 : 368; rectangulo(AN / 2 - 110, by, 220, 46, 23, TINTE[cual_]); textoCentrado(F22, "Ver los gestos", by + 9, CIRUELA);
   marco(ms, dt); uint32_t a = micros(); envia(0, AL); usEnvio += micros() - a;
 }
 static void pantallaLista(uint32_t ms, float dt) {
@@ -627,6 +677,11 @@ static void pantallaAgentes(uint32_t ms, float dt) {
   else radioDibuja(ms, nivelVoz, oido, aviso[0] && (int32_t)(avisoHasta - millis()) > 0 ? aviso : nullptr);
   marco(ms, dt); uint32_t a = micros(); envia(0, AL); usEnvio += micros() - a;
 }
+static void pantallaTutor(uint32_t ms, float dt) {
+  sucio = false; Mundo m{tocando, bpm, nivel, {"Aquí suena tu música", "Aquí viven tus agentes", "Aquí hablas con ellos", "Aquí ves tu consumo", "Aquí repasas los gestos"}, usoMax, false};
+  tutorialDibuja({leccion, logro > 0, dedoAbajo, conectado && !pruebaSola, hayMov, sostiene ? min(1.f, (ms - sostiene) / 900.f) : 0, ms}, m, dt);
+  marco(ms, dt); uint32_t a = micros(); envia(0, AL); usEnvio += micros() - a;
+}
 static void pantallaCalibra(uint32_t ms) {
   limpia(0, AL);
   textoCentrado(F28, "Toca el centro", 186, CREMA); textoCentrado(F22, "de cada círculo", 222, SUAVE);
@@ -644,6 +699,7 @@ void setup() {
   memo.begin("gentlebara"); float v[4];
   if (memo.getBytes("toque", v, sizeof v) == sizeof v) { calX = v[0]; calX0 = v[1]; calY = v[2]; calY0 = v[3]; }
   else modo = CALIBRA;
+  if (modo == INICIO && !memo.getBool("tutor", false)) modo = TUTOR;      // la primera vez, o si se fue la luz a medio tutorial
   chipsInicia(); inicioReloj(); hayMov = movimientoInicia(); hayPwr = encendidoInicia(); pinMode(0, INPUT_PULLUP);
   enlaceInicia(); hayPantalla = pantallaInicia(enlaceQuiere() ? FILAS_RED : FILAS_TODAS) && planetaInicia() && inicioInicia() && cortinaInicia(); brilloMax = memo.getUChar("brillo", 208); avisos = memo.getBool("avisos", true); traba = memo.getChar("traba", -1); giroPide = memo.getUChar("giro", 0) & 3; hayMicro = microInicia();
   secuencias();
@@ -654,7 +710,7 @@ void setup() {
 }
 void loop() {
   static uint32_t ant = millis(), cuenta, desde;
-  leeMac(); sacudida(); toque(); botones(); gira(); memoria();
+  leeMac(); sacudida(); toque(); tutorPaso(); botones(); gira(); memoria();
   uint32_t ms = millis(); float dt = min(.1f, (ms - ant) / 1000.f); ant = ms;      // después de atender: ninguna espera empieza "en el futuro"
   if (apagada) { delay(15); return; }
   if ((tocando && modo != INICIO) || modo == ESCUCHA || modo == COMPONE || grabando) ultimoUso = ms;
@@ -663,7 +719,7 @@ void loop() {
   if ((int32_t)(ms - ultimoToque) > 60000 && (modo == PLANETA || modo == PRONTO || modo == GASTO)) viaja(INICIO);      // sin uso, vuelve al reloj
   uint32_t u0 = micros(); cuadroN++; niveles(ms, dt); pasoViaje(dt);
   if (cortina && destino >= 0) cortinaQuita();
-  if (linterna) pantallaLinterna(); else if (cortina) pantallaCortina(dt); else if (modo == LISTA) pantallaLista(ms, dt); else if (modo == CALIBRA) pantallaCalibra(ms); else if (modo == INICIO) pantallaInicioReloj(ms, dt); else if (modo == PLANETA) pantallaPlaneta(ms, dt); else if (modo == PRONTO) pantallaPronto(ms, dt); else if (modo > PRONTO) pantallaAgentes(ms, dt); else { escena(ms, dt); panel(ms); } usCuadro += micros() - u0;
+  if (linterna) pantallaLinterna(); else if (cortina) pantallaCortina(dt); else if (modo == LISTA) pantallaLista(ms, dt); else if (modo == CALIBRA) pantallaCalibra(ms); else if (modo == INICIO) pantallaInicioReloj(ms, dt); else if (modo == PLANETA) pantallaPlaneta(ms, dt); else if (modo == PRONTO) pantallaPronto(ms, dt); else if (modo == TUTOR) pantallaTutor(ms, dt); else if (modo > PRONTO) pantallaAgentes(ms, dt); else { escena(ms, dt); panel(ms); } usCuadro += micros() - u0;
   if (porPrender) { porPrender = false; pantallaPrende(true); }        // ya con la imagen al día
   cuenta++;
   if (ms - desde >= 5000) { if (conectado) manda("fps %u modo=%d dibujo=%u envio=%u us", (unsigned)(cuenta * 1000 / (ms - desde)), modo, (unsigned)((usCuadro - usEnvio) / cuenta), (unsigned)(usEnvio / cuenta)); cuenta = usCuadro = usEnvio = 0; desde = ms; }

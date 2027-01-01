@@ -83,7 +83,7 @@ pio run -d placa -t upload
 ```
 
 La primera vez descarga varias herramientas y tarda unos minutos. Termina con `SUCCESS`.
-Al encender, la placa pide **tocar cuatro círculos** para ajustar el toque; después aparece el planeta.
+Al encender, la placa pide **tocar cuatro círculos** para ajustar el toque; después la capibara te enseña los gestos en unos 30 segundos. Puedes saltarte esa parte y repetirla cuando quieras: entra al último lugar del planeta, **Algo está creciendo**, y toca **Ver los gestos**.
 
 ### 6. Enciende el puente
 
